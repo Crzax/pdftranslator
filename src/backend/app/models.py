@@ -1,0 +1,207 @@
+"""ORM models.
+
+Layout mirrors the four product areas:
+  Document / Block / Translation  -> library + full-text translation
+  VocabularyEntry                 -> word book
+  ChatMessage / DocumentSummary   -> AI assistant
+"""
+
+from datetime import UTC, datetime
+
+from sqlalchemy import (
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
+
+
+class Document(TimestampMixin, Base):
+    """A PDF in the library."""
+
+    __tablename__ = "documents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(512))
+    filename: Mapped[str] = mapped_column(String(512))
+    # Path relative to settings.uploads_dir, keeping the DB portable across hosts.
+    stored_name: Mapped[str] = mapped_column(String(128), unique=True)
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    page_count: Mapped[int] = mapped_column(Integer, default=0)
+    author: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+    # "pending" | "parsing" | "ready" | "failed" — parsing of the PDF structure.
+    parse_status: Mapped[str] = mapped_column(String(16), default="pending")
+    parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Progress of the most recent full-text translation job.
+    # "none" | "queued" | "running" | "done" | "failed"
+    translate_status: Mapped[str] = mapped_column(String(16), default="none")
+    translated_blocks: Mapped[int] = mapped_column(Integer, default=0)
+    translate_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    translate_engine: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    target_lang: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+    last_read_page: Mapped[int] = mapped_column(Integer, default=1)
+    last_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    blocks: Mapped[list["Block"]] = relationship(
+        back_populates="document", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    @property
+    def block_count(self) -> int:
+        return len(self.blocks)
+
+
+class Block(Base):
+    """A paragraph-level text block extracted from a page.
+
+    Coordinates are normalised to 0..1 against page width/height so the frontend
+    can overlay them at any zoom level without re-querying.
+    """
+
+    __tablename__ = "blocks"
+    __table_args__ = (
+        UniqueConstraint("document_id", "page", "index", name="uq_block_position"),
+        Index("ix_blocks_doc_page", "document_id", "page"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), index=True
+    )
+    page: Mapped[int] = mapped_column(Integer)  # 1-based
+    index: Mapped[int] = mapped_column(Integer)  # reading order within the page
+    text: Mapped[str] = mapped_column(Text)
+    # "heading" | "paragraph" | "caption" | "formula" | "reference"
+    kind: Mapped[str] = mapped_column(String(16), default="paragraph")
+    x0: Mapped[float] = mapped_column(Float)
+    y0: Mapped[float] = mapped_column(Float)
+    x1: Mapped[float] = mapped_column(Float)
+    y1: Mapped[float] = mapped_column(Float)
+    font_size: Mapped[float] = mapped_column(Float, default=0.0)
+    char_count: Mapped[int] = mapped_column(Integer, default=0)
+
+    document: Mapped[Document] = relationship(back_populates="blocks")
+    translations: Mapped[list["BlockTranslation"]] = relationship(
+        back_populates="block", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class BlockTranslation(Base):
+    """Translated text for one block under one (engine, target language) pair."""
+
+    __tablename__ = "block_translations"
+    __table_args__ = (
+        UniqueConstraint("block_id", "engine", "target_lang", name="uq_block_translation"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    block_id: Mapped[int] = mapped_column(ForeignKey("blocks.id", ondelete="CASCADE"), index=True)
+    engine: Mapped[str] = mapped_column(String(32))
+    target_lang: Mapped[str] = mapped_column(String(16))
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    block: Mapped[Block] = relationship(back_populates="translations")
+
+
+class TranslationCache(Base):
+    """Content-addressed cache for arbitrary snippets (selection translation).
+
+    Keyed by a hash of (text, engine, source_lang, target_lang) so repeated
+    lookups of the same phrase never hit the network twice.
+    """
+
+    __tablename__ = "translation_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_text: Mapped[str] = mapped_column(Text)
+    translated_text: Mapped[str] = mapped_column(Text)
+    engine: Mapped[str] = mapped_column(String(32))
+    source_lang: Mapped[str] = mapped_column(String(16))
+    target_lang: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class VocabularyEntry(TimestampMixin, Base):
+    """A saved word, with the sentence and document it was captured from."""
+
+    __tablename__ = "vocabulary"
+    __table_args__ = (UniqueConstraint("word", name="uq_vocab_word"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    word: Mapped[str] = mapped_column(String(128), index=True)
+    lemma: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    translation: Mapped[str] = mapped_column(Text, default="")
+    phonetic: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # JSON string: [{"pos": "noun", "meaning": "...", "examples": [...]}, ...]
+    definitions: Mapped[str] = mapped_column(Text, default="[]")
+    # The sentence in which the word was highlighted.
+    context: Mapped[str] = mapped_column(Text, default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+
+    document_id: Mapped[int | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    document_title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Spaced-repetition bookkeeping.
+    review_count: Mapped[int] = mapped_column(Integer, default=0)
+    familiarity: Mapped[int] = mapped_column(Integer, default=0)  # 0..5
+    last_reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class DocumentSummary(Base):
+    """Cached whole-document summary used to ground assistant answers."""
+
+    __tablename__ = "document_summaries"
+
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    summary: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ChatMessage(Base):
+    """One turn of an assistant conversation about a document."""
+
+    __tablename__ = "chat_messages"
+    __table_args__ = (Index("ix_chat_doc_created", "document_id", "id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(16))  # "user" | "assistant"
+    content: Mapped[str] = mapped_column(Text)
+    # JSON string: page/block references backing the answer.
+    citations: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

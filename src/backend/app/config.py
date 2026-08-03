@@ -1,0 +1,54 @@
+"""Application settings, sourced from environment variables / `.env`."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    data_dir: Path = Path("./data")
+    max_upload_mb: int = 100
+
+    default_engine: str = "google"
+    default_source_lang: str = "auto"
+    default_target_lang: str = "zh-CN"
+    translate_concurrency: int = 6
+
+    ai_base_url: str = "https://api.openai.com/v1"
+    ai_api_key: str = ""
+    ai_model: str = "gpt-4o-mini"
+    ai_translate_model: str = ""
+
+    http_proxy: str = ""
+    https_proxy: str = ""
+
+    cors_origins: str = "*"
+    log_level: str = "INFO"
+
+    @property
+    def uploads_dir(self) -> Path:
+        return self.data_dir / "uploads"
+
+    @property
+    def database_url(self) -> str:
+        return f"sqlite+aiosqlite:///{(self.data_dir / 'library.db').as_posix()}"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def proxy(self) -> str | None:
+        """Proxy URL for outbound engine calls, or None when direct."""
+        return self.https_proxy or self.http_proxy or None
+
+    def ensure_dirs(self) -> None:
+        self.uploads_dir.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
