@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ORMModel(BaseModel):
@@ -85,6 +85,13 @@ class TranslateTextIn(BaseModel):
     engine: str | None = None
     source_lang: str | None = None
     target_lang: str | None = None
+
+    @field_validator("text")
+    @classmethod
+    def _reject_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("待翻译文本不能为空")
+        return value
 
 
 class TranslateTextOut(BaseModel):

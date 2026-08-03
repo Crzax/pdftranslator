@@ -1,8 +1,10 @@
-"""Shared fixtures: synthetic PDFs that exercise real-world layout quirks."""
+"""Shared fixtures: synthetic PDFs and an isolated app instance per test."""
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import fitz
+import httpx
 import pytest
 
 
@@ -27,7 +29,9 @@ def _build_two_column_paper(path: Path) -> None:
     page.insert_text((60, 200), "tion problems such as language modeling.", fontsize=10)
     page.insert_text((60, 240), "Figure 1: The Transformer architecture.", fontsize=9)
     page.insert_text(
-        (60, 300), "Sequential computation remains a\nfundamental constraint here.", fontsize=10
+        (60, 300),
+        "Sequential computation remains a\nfundamental constraint here.",
+        fontsize=10,
     )
     page.insert_text(
         (320, 130),
@@ -93,3 +97,59 @@ def encrypted_pdf(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def pdf_bytes(simple_pdf: Path) -> bytes:
     return simple_pdf.read_bytes()
+
+
+@pytest.fixture
+async def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Rebuild the app against a throwaway data directory.
+
+    Settings, the DB engine and the runtime config are all module-level
+    singletons, so each test reimports them to get full isolation.
+    """
+    import importlib
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CORS_ORIGINS", "*")
+    monkeypatch.setenv("AI_API_KEY", "")
+
+    from app import config
+
+    config.get_settings.cache_clear()
+
+    from app import db as db_module
+    from app import runtime_config
+
+    importlib.reload(db_module)
+    runtime_config._runtime = None
+
+    from app import models  # noqa: F401 — ensure metadata is registered
+    from app.services import library, translator
+
+    importlib.reload(library)
+    importlib.reload(translator)
+
+    from app import main as main_module
+
+    importlib.reload(main_module)
+    from app.api import documents as documents_module
+    from app.api import translate as translate_module
+
+    importlib.reload(documents_module)
+    importlib.reload(translate_module)
+    importlib.reload(main_module)
+
+    yield main_module.create_app()
+
+    config.get_settings.cache_clear()
+    runtime_config._runtime = None
+
+
+@pytest.fixture
+async def api(app_env) -> AsyncIterator[httpx.AsyncClient]:
+    """An HTTP client wired to the app, with lifespan startup/shutdown run."""
+    from asgi_lifespan import LifespanManager
+
+    async with LifespanManager(app_env) as manager:
+        transport = httpx.ASGITransport(app=manager.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            yield client
