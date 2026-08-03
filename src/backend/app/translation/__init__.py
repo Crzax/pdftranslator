@@ -6,6 +6,7 @@ from app.translation.registry import (
     engine_names,
     get_ai_client,
     get_engine,
+    get_http_client,
     shutdown,
     startup,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "engine_names",
     "get_ai_client",
     "get_engine",
+    "get_http_client",
     "shutdown",
     "split_long_text",
     "startup",

@@ -73,6 +73,13 @@ def get_ai_client() -> AIClient:
     return _ai_client
 
 
+def get_http_client() -> httpx.AsyncClient:
+    """The shared outbound client, reused by non-engine callers (e.g. dictionary)."""
+    if _client is None:
+        raise TranslationError("HTTP 客户端尚未初始化")
+    return _client
+
+
 async def describe_engines() -> list[dict[str, object]]:
     """Engine metadata for the settings UI, including a live availability probe."""
     out: list[dict[str, object]] = []

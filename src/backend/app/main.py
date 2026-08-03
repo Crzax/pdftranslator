@@ -51,10 +51,11 @@ def create_app() -> FastAPI:
     )
 
     # Imported here so `create_app` stays the single wiring point.
-    from app.api import documents, translate
+    from app.api import documents, translate, vocabulary
 
     app.include_router(documents.router)
     app.include_router(translate.router)
+    app.include_router(vocabulary.router)
 
     @app.get("/api/health", tags=["meta"])
     async def health() -> dict[str, str]:
