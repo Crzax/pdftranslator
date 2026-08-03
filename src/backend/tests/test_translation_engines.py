@@ -1,0 +1,341 @@
+"""Engine tests.
+
+Network is mocked with respx so the suite is deterministic in CI. Tests that hit
+the real services are marked `live` and deselected by default.
+"""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+import respx
+
+from app.translation.ai import AIEngine
+from app.translation.base import TranslationError, cache_key, split_long_text
+from app.translation.free import BingFreeEngine, GoogleFreeEngine, MyMemoryEngine
+
+GOOGLE_URL = "https://translate.google.com/translate_a/single"
+MYMEMORY_URL = "https://api.mymemory.translated.net/get"
+AI_URL = "https://ai.example.com/v1/chat/completions"
+
+
+@pytest.fixture
+async def client():
+    async with httpx.AsyncClient() as c:
+        yield c
+
+
+# --- helpers ---------------------------------------------------------------
+
+
+def test_split_long_text_keeps_short_text_intact():
+    assert split_long_text("hello world", 100) == ["hello world"]
+
+
+def test_split_long_text_breaks_on_sentence_boundaries():
+    text = "First sentence here. Second sentence here. Third sentence here."
+    parts = split_long_text(text, 30)
+    assert len(parts) > 1
+    assert all(len(p) <= 30 for p in parts)
+    # Splitting must be lossless apart from the boundary whitespace.
+    assert "".join(parts).replace(" ", "") == text.replace(" ", "")
+
+
+def test_split_long_text_hard_wraps_an_oversized_sentence():
+    parts = split_long_text("x" * 250, 100)
+    assert [len(p) for p in parts] == [100, 100, 50]
+
+
+def test_cache_key_is_sensitive_to_every_field():
+    base = cache_key("hi", "google", "en", "zh-CN")
+    assert base == cache_key("hi", "google", "en", "zh-CN")
+    assert base != cache_key("hi", "bing", "en", "zh-CN")
+    assert base != cache_key("hi", "google", "en", "ja")
+    assert base != cache_key("ho", "google", "en", "zh-CN")
+
+
+# --- Google ----------------------------------------------------------------
+
+
+def _google_payload(*sentences: str):
+    return [[[s, "src", None, None, 3] for s in sentences], None, "en"]
+
+
+@respx.mock
+async def test_google_joins_sentence_segments(client):
+    respx.get(GOOGLE_URL).mock(
+        return_value=httpx.Response(
+            200, json=_google_payload("循环神经网络已建立。", "它们是最先进的。")
+        )
+    )
+    engine = GoogleFreeEngine(client)
+    result = await engine.translate_one("...", "en", "zh-CN")
+    assert result == "循环神经网络已建立。它们是最先进的。"
+
+
+@respx.mock
+async def test_google_normalises_target_language_code(client):
+    route = respx.get(GOOGLE_URL).mock(
+        return_value=httpx.Response(200, json=_google_payload("你好"))
+    )
+    await GoogleFreeEngine(client).translate_one("hello", "auto", "zh")
+    assert route.calls.last.request.url.params["tl"] == "zh-CN"
+
+
+@respx.mock
+async def test_google_raises_on_http_error(client):
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(500))
+    with pytest.raises(TranslationError, match="Google"):
+        await GoogleFreeEngine(client).translate_one("hello", "en", "zh-CN")
+
+
+@respx.mock
+async def test_google_raises_on_unexpected_structure(client):
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(200, json={"unexpected": True}))
+    with pytest.raises(TranslationError, match="响应结构"):
+        await GoogleFreeEngine(client).translate_one("hello", "en", "zh-CN")
+
+
+# --- ordering & blanks -----------------------------------------------------
+
+
+@respx.mock
+async def test_translate_preserves_order_under_concurrency(client):
+    """Results must line up with inputs positionally — alignment depends on it."""
+    mapping = {"one": "一", "two": "二", "three": "三", "four": "四", "five": "五"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_google_payload(mapping[request.url.params["q"]]))
+
+    respx.get(GOOGLE_URL).mock(side_effect=handler)
+    result = await GoogleFreeEngine(client).translate(list(mapping), "en", "zh-CN")
+    assert result == list(mapping.values())
+
+
+@respx.mock
+async def test_blank_inputs_are_not_sent_upstream(client):
+    route = respx.get(GOOGLE_URL).mock(
+        return_value=httpx.Response(200, json=_google_payload("你好"))
+    )
+    result = await GoogleFreeEngine(client).translate(["", "hello", "   "], "en", "zh-CN")
+    assert result == ["", "你好", ""]
+    assert route.call_count == 1
+
+
+async def test_empty_input_list_short_circuits(client):
+    assert await GoogleFreeEngine(client).translate([], "en", "zh-CN") == []
+
+
+# --- MyMemory --------------------------------------------------------------
+
+
+@respx.mock
+async def test_mymemory_returns_translation(client):
+    respx.get(MYMEMORY_URL).mock(
+        return_value=httpx.Response(
+            200, json={"responseStatus": 200, "responseData": {"translatedText": "注意力机制"}}
+        )
+    )
+    assert await MyMemoryEngine(client).translate_one("attention", "en", "zh-CN") == "注意力机制"
+
+
+@respx.mock
+async def test_mymemory_surfaces_quota_errors(client):
+    respx.get(MYMEMORY_URL).mock(
+        return_value=httpx.Response(
+            200, json={"responseStatus": 403, "responseDetails": "DAILY LIMIT EXCEEDED"}
+        )
+    )
+    with pytest.raises(TranslationError, match="DAILY LIMIT"):
+        await MyMemoryEngine(client).translate_one("x", "en", "zh-CN")
+
+
+@respx.mock
+async def test_mymemory_splits_at_its_500_char_limit(client):
+    route = respx.get(MYMEMORY_URL).mock(
+        return_value=httpx.Response(
+            200, json={"responseStatus": 200, "responseData": {"translatedText": "片段"}}
+        )
+    )
+    long_text = " ".join(["This is a sentence of moderate length."] * 40)
+    await MyMemoryEngine(client).translate_one(long_text, "en", "zh-CN")
+    assert route.call_count > 1
+    for call in route.calls:
+        assert len(call.request.url.params["q"]) <= 500
+
+
+# --- Bing ------------------------------------------------------------------
+
+_BING_PAGE = """
+<html><script>var IG:"ABC123";</script>
+<div data-iid="translator.5023"></div>
+<script>var params_AbusePreventionHelper = [1785762517170,"TOKEN_XYZ",3600000];</script>
+</html>
+"""
+
+
+@respx.mock
+async def test_bing_scrapes_token_then_translates(client):
+    respx.get("https://www.bing.com/translator").mock(
+        return_value=httpx.Response(200, text=_BING_PAGE)
+    )
+    route = respx.post(url__startswith="https://www.bing.com/ttranslatev3").mock(
+        return_value=httpx.Response(200, json=[{"translations": [{"text": "你好世界"}]}])
+    )
+    assert await BingFreeEngine(client).translate_one("hello world", "en", "zh-CN") == "你好世界"
+
+    request = route.calls.last.request
+    body = dict(pair.split("=", 1) for pair in request.content.decode().split("&"))
+    assert body["token"] == "TOKEN_XYZ"
+    assert body["key"] == "1785762517170"
+    assert body["to"] == "zh-Hans"  # Bing uses its own language codes
+    assert "IG=ABC123" in str(request.url)
+
+
+@respx.mock
+async def test_bing_reports_rejected_token_clearly(client):
+    """A 401 here is an environment problem, not a bug — the message must say so."""
+    respx.get("https://www.bing.com/translator").mock(
+        return_value=httpx.Response(200, text=_BING_PAGE)
+    )
+    respx.post(url__startswith="https://www.bing.com/ttranslatev3").mock(
+        return_value=httpx.Response(401, json={"ShowCaptcha": False})
+    )
+    engine = BingFreeEngine(client)
+    with pytest.raises(TranslationError, match="令牌"):
+        await engine.translate_one("hello", "en", "zh-CN")
+    available, detail = await engine.availability()
+    assert available is False and detail
+
+
+@respx.mock
+async def test_bing_detects_page_structure_change(client):
+    respx.get("https://www.bing.com/translator").mock(
+        return_value=httpx.Response(200, text="<html>redesigned</html>")
+    )
+    with pytest.raises(TranslationError, match="页面结构"):
+        await BingFreeEngine(client).translate_one("hello", "en", "zh-CN")
+
+
+@respx.mock
+async def test_bing_caches_the_token_across_calls(client):
+    page = respx.get("https://www.bing.com/translator").mock(
+        return_value=httpx.Response(200, text=_BING_PAGE)
+    )
+    respx.post(url__startswith="https://www.bing.com/ttranslatev3").mock(
+        return_value=httpx.Response(200, json=[{"translations": [{"text": "译"}]}])
+    )
+    engine = BingFreeEngine(client)
+    await engine.translate_one("a", "en", "zh-CN")
+    await engine.translate_one("b", "en", "zh-CN")
+    assert page.call_count == 1
+
+
+# --- AI engine -------------------------------------------------------------
+
+
+@pytest.fixture
+def ai_configured(monkeypatch, tmp_path):
+    from app import runtime_config
+
+    monkeypatch.setattr(runtime_config, "_runtime", None)
+    config = runtime_config.get_runtime_config()
+    config.update(
+        {"ai_base_url": "https://ai.example.com/v1", "ai_api_key": "k", "ai_model": "test-model"}
+    )
+    monkeypatch.setattr(runtime_config, "_runtime", config)
+    yield config
+    monkeypatch.setattr(runtime_config, "_runtime", None)
+
+
+def _ai_response(content: str):
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+
+@respx.mock
+async def test_ai_batches_paragraphs_into_one_request(client, ai_configured):
+    route = respx.post(AI_URL).mock(
+        return_value=_ai_response("<<<1>>>\n第一段译文\n\n<<<2>>>\n第二段译文")
+    )
+    result = await AIEngine(client).translate(["First para.", "Second para."], "en", "zh-CN")
+    assert result == ["第一段译文", "第二段译文"]
+    assert route.call_count == 1  # batching is what keeps us under rate limits
+
+
+@respx.mock
+async def test_ai_ignores_reasoning_content(client, ai_configured):
+    """Reasoning models return a scratchpad alongside the answer; only take content."""
+    respx.post(AI_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "译文", "reasoning_content": "让我想想..."}}]
+            },
+        )
+    )
+    assert await AIEngine(client).translate_one("text", "en", "zh-CN") == "译文"
+
+
+@respx.mock
+async def test_ai_retries_paragraphs_missing_from_a_batch(client, ai_configured):
+    """A model that skips a marker must not silently lose that paragraph."""
+    responses = [
+        _ai_response("<<<1>>>\n第一段\n\n<<<3>>>\n第三段"),  # <<<2>>> missing
+        _ai_response("第二段"),
+    ]
+    respx.post(AI_URL).mock(side_effect=responses)
+    result = await AIEngine(client).translate(["a", "b", "c"], "en", "zh-CN")
+    assert result == ["第一段", "第二段", "第三段"]
+
+
+@respx.mock
+async def test_ai_reports_auth_and_rate_limit_distinctly(client, ai_configured):
+    respx.post(AI_URL).mock(
+        return_value=httpx.Response(401, json={"error": {"message": "invalid key"}})
+    )
+    with pytest.raises(TranslationError, match="鉴权失败"):
+        await AIEngine(client).translate_one("x", "en", "zh-CN")
+
+    respx.post(AI_URL).mock(
+        return_value=httpx.Response(429, json={"error": {"message": "slow down"}})
+    )
+    with pytest.raises(TranslationError, match="限流"):
+        await AIEngine(client).translate_one("x", "en", "zh-CN")
+
+
+async def test_ai_requires_configuration(client, monkeypatch, tmp_path):
+    from app import runtime_config
+
+    monkeypatch.setattr(runtime_config, "_runtime", None)
+    config = runtime_config.get_runtime_config()
+    config.update({"ai_api_key": ""})
+    monkeypatch.setattr(runtime_config, "_runtime", config)
+
+    engine = AIEngine(client)
+    available, detail = await engine.availability()
+    assert available is False and "api_key" in detail
+    with pytest.raises(TranslationError, match="尚未配置"):
+        await engine.translate_one("x", "en", "zh-CN")
+    monkeypatch.setattr(runtime_config, "_runtime", None)
+
+
+@respx.mock
+async def test_ai_accepts_a_full_completions_url(client, ai_configured):
+    """Users paste either ".../v1" or the full endpoint; both must work."""
+    ai_configured.update({"ai_base_url": "https://ai.example.com/v1/chat/completions"})
+    route = respx.post(AI_URL).mock(return_value=_ai_response("好"))
+    await AIEngine(client).translate_one("x", "en", "zh-CN")
+    assert route.call_count == 1
+
+
+def test_ai_marker_parser_tolerates_spacing_variants():
+    parsed = AIEngine._split_markers("<<< 1 >>>\nfirst\n<<<2>>> second", 2)
+    assert parsed == ["first", "second"]
+
+
+def test_ai_marker_parser_ignores_out_of_range_markers():
+    assert AIEngine._split_markers("<<<9>>>\nstray", 2) == ["", ""]
+
+
+def test_ai_marker_parser_accepts_unmarked_single_paragraph():
+    assert AIEngine._split_markers("just the translation", 1) == ["just the translation"]
