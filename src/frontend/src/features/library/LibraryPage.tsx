@@ -88,6 +88,7 @@ export function LibraryPage() {
         <nav className="library__nav">
           <Link to="/vocabulary">单词本</Link>
           <Link to="/settings">设置</Link>
+          <LogoutLink />
         </nav>
       </header>
 
@@ -163,6 +164,32 @@ export function LibraryPage() {
         </ul>
       )}
     </div>
+  )
+}
+
+/** Only rendered when a password is configured — otherwise there is no session. */
+function LogoutLink() {
+  const [required, setRequired] = useState(false)
+
+  useEffect(() => {
+    void api
+      .getAuthStatus()
+      .then((status) => setRequired(status.required))
+      .catch(() => setRequired(false))
+  }, [])
+
+  if (!required) return null
+  return (
+    <button
+      type="button"
+      className="library__logout"
+      onClick={async () => {
+        await api.logout()
+        window.location.reload()
+      }}
+    >
+      退出登录
+    </button>
   )
 }
 

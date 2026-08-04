@@ -203,6 +203,9 @@ class SettingsOut(BaseModel):
     ai_base_url: str
     ai_model: str
     ai_key_set: bool
+    # "Name: value" lines for gateways needing custom headers.
+    ai_extra_headers: str = ""
+    ai_auth_scheme: str = "bearer"
     proxy: str | None = None
 
 
@@ -212,3 +215,5 @@ class SettingsUpdateIn(BaseModel):
     ai_base_url: str | None = None
     ai_api_key: str | None = None
     ai_model: str | None = None
+    ai_extra_headers: str | None = Field(default=None, max_length=4_000)
+    ai_auth_scheme: str | None = Field(default=None, pattern="^(bearer|none)$")

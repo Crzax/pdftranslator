@@ -59,6 +59,8 @@ async def read_settings():
         ai_base_url=config.ai_base_url,
         ai_model=config.ai_model,
         ai_key_set=bool(config.ai_api_key),
+        ai_extra_headers=str(config.get("ai_extra_headers") or ""),
+        ai_auth_scheme=config.ai_auth_scheme,
         proxy=get_settings().proxy,
     )
 

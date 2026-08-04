@@ -110,6 +110,45 @@ export function ReaderPage() {
     return () => window.clearInterval(timer)
   }, [documentId, engine, isTranslating, refreshBlocks])
 
+  // Ctrl/Cmd + wheel and Ctrl/Cmd +/-/0, the zoom gestures users already expect
+  // from every other PDF viewer.
+  //
+  // Bound to the document rather than the pane, because the pane only mounts
+  // after loading finishes — an effect reading the ref directly would find it
+  // null and silently never attach. Non-passive so the browser's own page zoom
+  // can be suppressed.
+  useEffect(() => {
+    function onWheel(event: WheelEvent) {
+      if (!event.ctrlKey && !event.metaKey) return
+      if (!pdfPaneRef.current?.contains(event.target as Node)) return
+      event.preventDefault()
+      setScale((current) => (event.deltaY < 0 ? nextStep(current) : previousStep(current)))
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (!event.ctrlKey && !event.metaKey) return
+      if (event.key === '=' || event.key === '+') {
+        event.preventDefault()
+        setScale(nextStep)
+      } else if (event.key === '-') {
+        event.preventDefault()
+        setScale(previousStep)
+      } else if (event.key === '0') {
+        event.preventDefault()
+        setScale(1)
+      }
+    }
+
+    // `window.document`, not `document`: the component's own `document` state
+    // (the PDF being read) shadows the global in this scope.
+    window.document.addEventListener('wheel', onWheel, { passive: false })
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.document.removeEventListener('wheel', onWheel)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
+
   // Remember reading position so the library can offer "continue reading".
   useEffect(() => {
     if (!document) return
@@ -207,7 +246,7 @@ export function ReaderPage() {
             {progress.done}/{progress.total} 段
           </span>
 
-          <div className="reader__zoom">
+          <div className="reader__zoom" title="Ctrl/⌘ + 滚轮，或 Ctrl/⌘ 加 +/-/0">
             <button
               type="button"
               aria-label="缩小"
@@ -215,7 +254,14 @@ export function ReaderPage() {
             >
               −
             </button>
-            <span>{Math.round(scale * 100)}%</span>
+            <button
+              type="button"
+              className="reader__zoom-value"
+              aria-label="重置缩放"
+              onClick={() => setScale(1)}
+            >
+              {Math.round(scale * 100)}%
+            </button>
             <button type="button" aria-label="放大" onClick={() => setScale((s) => nextStep(s))}>
               ＋
             </button>

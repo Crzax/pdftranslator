@@ -6,10 +6,11 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from app import translation
+from app import auth, translation
 from app.config import get_settings
 from app.db import engine, init_db
 
@@ -50,9 +51,25 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def require_session(request: Request, call_next):
+        """Gate the API behind the shared password, when one is configured."""
+        password = get_settings().app_password
+        path = request.url.path
+        if (
+            auth.is_enabled(password)
+            and path.startswith("/api/")
+            and not path.startswith(auth.PUBLIC_PREFIXES)
+            and not auth.request_is_authenticated(request, password)
+        ):
+            return JSONResponse({"detail": "请先登录"}, status_code=401)
+        return await call_next(request)
+
     # Imported here so `create_app` stays the single wiring point.
     from app.api import assistant, documents, translate, vocabulary
+    from app.api import auth as auth_router
 
+    app.include_router(auth_router.router)
     app.include_router(documents.router)
     app.include_router(translate.router)
     app.include_router(vocabulary.router)

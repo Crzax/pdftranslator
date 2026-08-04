@@ -39,6 +39,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   })
 
   if (!response.ok) {
+    // An expired session should send the user back to the login screen rather
+    // than surface as an unexplained failure in whatever view they were using.
+    if (response.status === 401 && !path.startsWith('/auth/')) {
+      window.dispatchEvent(new Event('pdft:unauthorized'))
+    }
     throw new ApiError(await errorMessage(response), response.status)
   }
   if (response.status === 204) {
@@ -73,6 +78,21 @@ function query(params: Record<string, string | number | boolean | undefined | nu
   const encoded = search.toString()
   return encoded ? `?${encoded}` : ''
 }
+
+// --- auth ------------------------------------------------------------------
+
+export interface AuthStatus {
+  /** False when no password is configured, so the login screen is skipped. */
+  required: boolean
+  authenticated: boolean
+}
+
+export const getAuthStatus = () => request<AuthStatus>('/auth/status')
+
+export const login = (password: string) =>
+  request<AuthStatus>('/auth/login', { method: 'POST', body: JSON.stringify({ password }) })
+
+export const logout = () => request<void>('/auth/logout', { method: 'POST' })
 
 // --- library ---------------------------------------------------------------
 

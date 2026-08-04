@@ -68,13 +68,21 @@ class AIClient:
         return get_runtime_config()
 
     def is_configured(self) -> bool:
-        return bool(self._config.ai_api_key and self._config.ai_base_url)
+        if not self._config.ai_base_url:
+            return False
+        # With header-based auth there is no api_key to check.
+        if self._config.ai_auth_scheme == "none":
+            return bool(self._config.ai_extra_headers)
+        return bool(self._config.ai_api_key)
 
     def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self._config.ai_api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
+        # Internal gateways often authenticate with their own headers instead of
+        # (or in addition to) a bearer token, so both parts are configurable.
+        if self._config.ai_auth_scheme != "none" and self._config.ai_api_key:
+            headers["Authorization"] = f"Bearer {self._config.ai_api_key}"
+        headers.update(self._config.ai_extra_headers)
+        return headers
 
     def _url(self) -> str:
         base = self._config.ai_base_url
@@ -86,6 +94,10 @@ class AIClient:
     def _require_config(self) -> None:
         if not self.is_configured():
             raise TranslationError("尚未配置 AI 接口，请在设置中填写 base_url 与 api_key")
+
+    @property
+    def model(self) -> str:
+        return self._config.ai_model
 
     async def complete(
         self,

@@ -18,7 +18,15 @@ logger = logging.getLogger(__name__)
 
 # Keys the user may override at runtime; anything else stays env-only.
 _OVERRIDABLE = frozenset(
-    {"default_engine", "default_target_lang", "ai_base_url", "ai_api_key", "ai_model"}
+    {
+        "default_engine",
+        "default_target_lang",
+        "ai_base_url",
+        "ai_api_key",
+        "ai_model",
+        "ai_extra_headers",
+        "ai_auth_scheme",
+    }
 )
 
 
@@ -81,6 +89,28 @@ class RuntimeConfig:
     def ai_translate_model(self) -> str:
         """Cheaper model for bulk paragraph translation; falls back to `ai_model`."""
         return get_settings().ai_translate_model or self.ai_model
+
+    @property
+    def ai_auth_scheme(self) -> str:
+        return str(self.get("ai_auth_scheme") or "bearer").lower()
+
+    @property
+    def ai_extra_headers(self) -> dict[str, str]:
+        """Parse the configured "Name: value" lines into a header mapping.
+
+        Accepts newline- or pipe-separated pairs, since a single-line form is
+        easier to pass through an environment variable.
+        """
+        raw = str(self.get("ai_extra_headers") or "")
+        headers: dict[str, str] = {}
+        for line in raw.replace("|", "\n").splitlines():
+            name, separator, value = line.partition(":")
+            if not separator:
+                continue
+            name, value = name.strip(), value.strip()
+            if name and value:
+                headers[name] = value
+        return headers
 
 
 _runtime: RuntimeConfig | None = None

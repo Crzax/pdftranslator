@@ -17,19 +17,12 @@ server {
     # limit does not leave nginx rejecting the same file with an opaque 413.
     client_max_body_size ${MAX_UPLOAD_MB}m;
 
-    # Password protection. The generated .htpasswd is empty when AUTH_USER is
-    # unset, and an empty file makes nginx reject every request — so the
-    # entrypoint writes a config snippet that either enables or disables this.
-    include /etc/nginx/auth.conf;
-
     gzip on;
     gzip_types text/css application/javascript application/json image/svg+xml;
     gzip_min_length 1024;
 
-    # Container healthcheck target: must stay reachable without credentials,
-    # or Docker would report the container unhealthy once auth is on.
+    # Container healthcheck target.
     location = /healthz {
-        auth_basic off;
         access_log off;
         add_header Content-Type text/plain;
         return 200 "ok\n";

@@ -21,6 +21,15 @@ class Settings(BaseSettings):
     ai_api_key: str = ""
     ai_model: str = "gpt-4o-mini"
     ai_translate_model: str = ""
+    # Extra headers for gateways that need more than a bearer token, as
+    # "Name: value" pairs separated by newlines or "|".
+    ai_extra_headers: str = ""
+    # Some gateways authenticate purely by custom headers; then no bearer token
+    # should be sent at all.
+    ai_auth_scheme: str = "bearer"  # "bearer" | "none"
+
+    # Shared password for the web UI. Empty disables authentication.
+    app_password: str = ""
 
     http_proxy: str = ""
     https_proxy: str = ""

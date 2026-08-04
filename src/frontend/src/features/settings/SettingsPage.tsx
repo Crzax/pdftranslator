@@ -136,6 +136,8 @@ export function SettingsPage() {
             void save({
               ai_base_url: String(form.get('ai_base_url') ?? ''),
               ai_model: String(form.get('ai_model') ?? ''),
+              ai_extra_headers: String(form.get('ai_extra_headers') ?? ''),
+              ai_auth_scheme: form.get('ai_auth_scheme') === 'none' ? 'none' : 'bearer',
               ...(apiKey ? { ai_api_key: apiKey } : {}),
             })
           }}
@@ -153,6 +155,13 @@ export function SettingsPage() {
             <input name="ai_model" defaultValue={settings.ai_model} placeholder="gpt-4o-mini" />
           </label>
           <label>
+            鉴权方式
+            <select name="ai_auth_scheme" defaultValue={settings.ai_auth_scheme}>
+              <option value="bearer">Bearer Token（标准 api_key）</option>
+              <option value="none">仅自定义请求头（内部网关）</option>
+            </select>
+          </label>
+          <label>
             api_key
             <input
               type="password"
@@ -162,6 +171,20 @@ export function SettingsPage() {
               autoComplete="off"
             />
           </label>
+          <label>
+            自定义请求头
+            <textarea
+              name="ai_extra_headers"
+              defaultValue={settings.ai_extra_headers}
+              rows={4}
+              spellCheck={false}
+              placeholder={'每行一个，格式 名称: 值\nX-Trace-ID: abc\nX-Token: xxx'}
+            />
+          </label>
+          <p className="muted small">
+            部分内部网关不使用 Bearer Token，而是要求若干自定义请求头。此时把「鉴权方式」
+            设为「仅自定义请求头」，并在上面按 <code>名称: 值</code> 逐行填写即可。
+          </p>
           <button type="submit">保存 AI 配置</button>
         </form>
 

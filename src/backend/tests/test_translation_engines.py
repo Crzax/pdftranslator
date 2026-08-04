@@ -308,7 +308,9 @@ async def test_ai_requires_configuration(client, monkeypatch, tmp_path):
 
     monkeypatch.setattr(runtime_config, "_runtime", None)
     config = runtime_config.get_runtime_config()
-    config.update({"ai_api_key": ""})
+    # Every credential source must be cleared explicitly: header-only auth also
+    # counts as configured, so leaving stale headers behind would mask this.
+    config.update({"ai_api_key": "", "ai_auth_scheme": "bearer", "ai_extra_headers": ""})
     monkeypatch.setattr(runtime_config, "_runtime", config)
 
     engine = AIEngine(client)

@@ -124,11 +124,74 @@ blockquote {
   font-size: 13px;
 }
 
+/* --- login ---------------------------------------------------------------- */
+
+.login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(900px 500px at 15% -10%, var(--accent-soft), transparent 70%),
+    radial-gradient(700px 400px at 110% 110%, var(--accent-soft), transparent 70%),
+    var(--bg);
+}
+
+.login__card {
+  width: 100%;
+  max-width: 380px;
+  padding: 36px 32px 28px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+
+.login__brand { font-size: 40px; line-height: 1; margin-bottom: 12px; }
+.login__title { font-size: 1.25rem; margin: 0 0 4px; }
+.login__subtitle { margin: 0 0 22px; color: var(--text-muted); font-size: 13px; }
+
+.login__input {
+  width: 100%;
+  padding: 11px 14px;
+  font-size: 15px;
+  text-align: center;
+  letter-spacing: 2px;
+}
+.login__input[aria-invalid='true'] { border-color: var(--danger); }
+
+/* Fixed height so the card does not shift when the message appears. */
+.login__error {
+  min-height: 20px;
+  margin: 8px 0 4px;
+  font-size: 12px;
+  color: var(--danger);
+  white-space: pre-wrap;
+}
+
+.login__submit {
+  width: 100%;
+  padding: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.login__submit:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+.login__submit:disabled { background: var(--accent); border-color: var(--accent); }
+
 /* --- library -------------------------------------------------------------- */
 
 .library { max-width: 1100px; margin: 0 auto; padding: 32px 24px 64px; }
 .library__header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-.library__nav { display: flex; gap: 16px; }
+.library__nav { display: flex; gap: 16px; align-items: center; }
+.library__logout {
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
 
 .library__dropzone {
   margin: 24px 0 16px;
@@ -213,7 +276,7 @@ blockquote {
 .reader__controls button { white-space: nowrap; }
 .reader__progress { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .reader__zoom { display: flex; align-items: center; gap: 4px; font-size: 12px; }
-.reader__zoom span { min-width: 42px; text-align: center; }
+.reader__zoom-value { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
 .reader__tabs { display: flex; gap: 4px; }
 .reader__banner { margin: 0; padding: 8px 16px; background: rgba(220, 38, 38, 0.08); font-size: 13px; }
 
@@ -276,19 +339,37 @@ blockquote {
 /* Block overlay sits on top but stays click-through except on the boxes. */
 .pdf-page__overlay { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 
-.block-box {
+/* These overlays are <button> elements, so the global `button:hover` rule would
+   paint them with the opaque surface colour — near-black in dark mode, hiding
+   the page underneath. Every visual property is therefore reset here, and the
+   hover/active states are declared with matching specificity. */
+.block-box,
+.block-box:hover,
+.block-box:hover:not(:disabled) {
   position: absolute;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 3px;
   background: transparent;
+  box-shadow: none;
   cursor: pointer;
   pointer-events: auto;
   transition: background 0.12s, border-color 0.12s;
 }
-.block-box--hovered { background: var(--highlight); border-color: var(--highlight-strong); }
-.block-box--active { background: var(--highlight-strong); border-color: var(--accent); }
+/* Same translucent yellow as the translation pane, so both sides read as one
+   highlight. Opaque colours here would cover the rendered page. */
+.block-box--hovered,
+.block-box--hovered:hover:not(:disabled) {
+  background: var(--highlight);
+  border-color: var(--highlight-strong);
+}
+.block-box--active,
+.block-box--active:hover:not(:disabled) {
+  background: var(--highlight-strong);
+  border-color: var(--accent);
+}
 .block-box--formula, .block-box--reference { cursor: default; }
+.block-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* --- translation pane ----------------------------------------------------- */
 

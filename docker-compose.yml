@@ -26,6 +26,11 @@ services:
       HTTP_PROXY: ${HTTP_PROXY:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Shared login password. Empty disables the login screen —
+      # set it on any host reachable from the internet.
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      AI_EXTRA_HEADERS: ${AI_EXTRA_HEADERS:-}
+      AI_AUTH_SCHEME: ${AI_AUTH_SCHEME:-bearer}
       # nginx is the only client, so it is also the only allowed origin.
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
     volumes:
@@ -43,11 +48,6 @@ services:
     environment:
       # Keeps nginx's client_max_body_size in step with the backend's limit.
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
-      # Set both to require a password. Strongly recommended on a public host:
-      # without them anyone reaching the port can read your documents and spend
-      # your AI quota.
-      AUTH_USER: ${AUTH_USER:-}
-      AUTH_PASSWORD: ${AUTH_PASSWORD:-}
     ports:
       - "${WEB_PORT:-8080}:80"
     depends_on:

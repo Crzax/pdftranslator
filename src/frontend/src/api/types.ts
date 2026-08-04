@@ -133,6 +133,9 @@ export interface AppSettings {
   ai_base_url: string
   ai_model: string
   ai_key_set: boolean
+  /** "Name: value" lines for gateways that need custom headers. */
+  ai_extra_headers: string
+  ai_auth_scheme: 'bearer' | 'none'
   proxy: string | null
 }
 
