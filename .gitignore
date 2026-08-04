@@ -16,6 +16,7 @@ dist/
 dist-ssr/
 *.local
 .vite/
+*.tsbuildinfo
 
 # Runtime data (uploaded PDFs, SQLite database)
 data/
@@ -33,3 +34,8 @@ data/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Playwright
+test-results/
+playwright-report/
+.playwright/

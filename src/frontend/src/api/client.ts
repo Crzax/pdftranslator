@@ -1,0 +1,245 @@
+/** Typed API client. One place that knows about HTTP, so views stay declarative. */
+
+import type {
+  AppSettings,
+  AskEvent,
+  Block,
+  ChatMessage,
+  DocumentDetail,
+  DocumentSummary,
+  DocumentSummaryText,
+  Engine,
+  Lookup,
+  PageBlocks,
+  SearchHit,
+  TranslateJob,
+  TranslateTextResult,
+  VocabularyEntry,
+} from './types'
+
+const BASE = '/api'
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...init?.headers,
+    },
+  })
+
+  if (!response.ok) {
+    throw new ApiError(await errorMessage(response), response.status)
+  }
+  if (response.status === 204) {
+    return undefined as T
+  }
+  return response.json() as Promise<T>
+}
+
+/** Extract the backend's `detail`, falling back to a readable status message. */
+async function errorMessage(response: Response): Promise<string> {
+  try {
+    const body = await response.json()
+    const detail = body?.detail
+    if (typeof detail === 'string') return detail
+    // FastAPI validation errors arrive as a list of per-field objects.
+    if (Array.isArray(detail)) {
+      return detail.map((d) => d?.msg ?? JSON.stringify(d)).join('；')
+    }
+  } catch {
+    /* fall through to the generic message */
+  }
+  return `请求失败（HTTP ${response.status}）`
+}
+
+function query(params: Record<string, string | number | boolean | undefined | null>): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      search.set(key, String(value))
+    }
+  }
+  const encoded = search.toString()
+  return encoded ? `?${encoded}` : ''
+}
+
+// --- library ---------------------------------------------------------------
+
+export const listDocuments = (q?: string) =>
+  request<DocumentSummary[]>(`/documents${query({ q })}`)
+
+export const getDocument = (id: number) => request<DocumentDetail>(`/documents/${id}`)
+
+export function uploadDocument(file: File): Promise<DocumentDetail> {
+  const form = new FormData()
+  form.append('file', file)
+  return request<DocumentDetail>('/documents', { method: 'POST', body: form })
+}
+
+export const updateDocument = (id: number, patch: { title?: string; last_read_page?: number }) =>
+  request<DocumentSummary>(`/documents/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+
+export const deleteDocument = (id: number) =>
+  request<void>(`/documents/${id}`, { method: 'DELETE' })
+
+export const reparseDocument = (id: number) =>
+  request<DocumentDetail>(`/documents/${id}/reparse`, { method: 'POST' })
+
+/** URL pdf.js loads the original file from. */
+export const documentFileUrl = (id: number) => `${BASE}/documents/${id}/file`
+
+// --- blocks & translation --------------------------------------------------
+
+export async function getBlocks(
+  id: number,
+  options: { page?: number; engine?: string; targetLang?: string } = {},
+): Promise<Block[]> {
+  const body = await request<PageBlocks>(
+    `/documents/${id}/blocks${query({
+      page: options.page,
+      engine: options.engine,
+      target_lang: options.targetLang,
+    })}`,
+  )
+  return body.blocks
+}
+
+export const startTranslation = (
+  id: number,
+  options: { engine?: string; target_lang?: string; force?: boolean } = {},
+) =>
+  request<TranslateJob>(`/documents/${id}/translate`, {
+    method: 'POST',
+    body: JSON.stringify(options),
+  })
+
+export const getTranslationJob = (id: number) =>
+  request<TranslateJob>(`/documents/${id}/translate`)
+
+export const cancelTranslation = (id: number) =>
+  request<TranslateJob>(`/documents/${id}/translate`, { method: 'DELETE' })
+
+export const translateText = (payload: {
+  text: string
+  engine?: string
+  target_lang?: string
+}) => request<TranslateTextResult>('/translate', { method: 'POST', body: JSON.stringify(payload) })
+
+// --- engines & settings ----------------------------------------------------
+
+export const listEngines = () => request<Engine[]>('/engines')
+export const getSettings = () => request<AppSettings>('/settings')
+export const updateSettings = (patch: Partial<AppSettings> & { ai_api_key?: string }) =>
+  request<AppSettings>('/settings', { method: 'PUT', body: JSON.stringify(patch) })
+
+// --- vocabulary ------------------------------------------------------------
+
+export const lookupWord = (word: string, context = '') =>
+  request<Lookup>(`/vocabulary/lookup${query({ word, context })}`)
+
+export const listVocabulary = (
+  options: { q?: string; documentId?: number; maxFamiliarity?: number } = {},
+) =>
+  request<VocabularyEntry[]>(
+    `/vocabulary${query({
+      q: options.q,
+      document_id: options.documentId,
+      max_familiarity: options.maxFamiliarity,
+    })}`,
+  )
+
+export const saveWord = (payload: {
+  word: string
+  translation?: string
+  phonetic?: string | null
+  definitions?: { pos: string; meaning: string; examples: string[] }[]
+  context?: string
+  note?: string
+  document_id?: number
+  page?: number
+}) => request<VocabularyEntry>('/vocabulary', { method: 'POST', body: JSON.stringify(payload) })
+
+export const updateWord = (
+  id: number,
+  patch: { translation?: string; note?: string; familiarity?: number; mark_reviewed?: boolean },
+) => request<VocabularyEntry>(`/vocabulary/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+
+export const deleteWord = (id: number) => request<void>(`/vocabulary/${id}`, { method: 'DELETE' })
+
+// --- assistant -------------------------------------------------------------
+
+export const getDocumentSummary = (id: number, force = false) =>
+  request<DocumentSummaryText>(`/documents/${id}/assistant/summary${query({ force })}`)
+
+export const getChatHistory = (id: number) =>
+  request<ChatMessage[]>(`/documents/${id}/assistant/history`)
+
+export const clearChatHistory = (id: number) =>
+  request<void>(`/documents/${id}/assistant/history`, { method: 'DELETE' })
+
+export const searchDocument = (id: number, q: string, topK = 8) =>
+  request<SearchHit[]>(`/documents/${id}/assistant/search${query({ q, top_k: topK })}`)
+
+/**
+ * Ask the assistant, invoking `onEvent` for each streamed event.
+ *
+ * Uses fetch + a manual SSE parse rather than EventSource, because the question
+ * is sent as a POST body and EventSource is GET-only.
+ */
+export async function askAssistant(
+  id: number,
+  question: string,
+  onEvent: (event: AskEvent) => void,
+  options: { topK?: number; signal?: AbortSignal } = {},
+): Promise<void> {
+  const response = await fetch(`${BASE}/documents/${id}/assistant/ask`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question, top_k: options.topK ?? 6 }),
+    signal: options.signal,
+  })
+  if (!response.ok) {
+    throw new ApiError(await errorMessage(response), response.status)
+  }
+  if (!response.body) {
+    throw new ApiError('浏览器不支持流式响应', 500)
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+
+    // SSE frames are separated by a blank line; a partial frame stays buffered.
+    const frames = buffer.split('\n\n')
+    buffer = frames.pop() ?? ''
+    for (const frame of frames) {
+      const payload = frame
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trim())
+        .join('')
+      if (!payload || payload === '[DONE]') continue
+      try {
+        onEvent(JSON.parse(payload) as AskEvent)
+      } catch {
+        // A malformed frame should not abort an otherwise good answer.
+      }
+    }
+  }
+}

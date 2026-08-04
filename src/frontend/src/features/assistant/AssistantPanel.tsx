@@ -1,0 +1,247 @@
+/**
+ * The AI assistant panel: document summary plus a grounded chat.
+ *
+ * Answers stream in, so the reply is rendered incrementally from delta events.
+ * Citations are clickable and jump the reader to the cited paragraph.
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import * as api from '@/api/client'
+import type { ChatMessage, Citation } from '@/api/types'
+
+interface AssistantPanelProps {
+  documentId: number
+  onJumpToBlock: (blockId: number, page: number) => void
+}
+
+interface StreamingAnswer {
+  content: string
+  citations: Citation[]
+}
+
+const QUICK_PROMPTS = [
+  '这篇文章讲了什么？',
+  '它的核心方法是什么？',
+  '实验结论有哪些？',
+  '有哪些局限或未解决的问题？',
+]
+
+export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProps) {
+  const [summary, setSummary] = useState<string>('')
+  const [summaryLoading, setSummaryLoading] = useState(false)
+  const [history, setHistory] = useState<ChatMessage[]>([])
+  const [question, setQuestion] = useState('')
+  const [streaming, setStreaming] = useState<StreamingAnswer | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const abortRef = useRef<AbortController>()
+  const logRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    void api.getChatHistory(documentId).then(setHistory).catch(() => setHistory([]))
+    return () => abortRef.current?.abort()
+  }, [documentId])
+
+  // Keep the newest message in view as the answer streams in.
+  useEffect(() => {
+    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' })
+  }, [history, streaming])
+
+  const loadSummary = useCallback(
+    async (force = false) => {
+      setSummaryLoading(true)
+      setError(null)
+      try {
+        const result = await api.getDocumentSummary(documentId, force)
+        setSummary(result.summary)
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : '摘要生成失败')
+      } finally {
+        setSummaryLoading(false)
+      }
+    },
+    [documentId],
+  )
+
+  async function ask(text: string) {
+    const trimmed = text.trim()
+    if (!trimmed || streaming) return
+
+    setQuestion('')
+    setError(null)
+    setStreaming({ content: '', citations: [] })
+    abortRef.current = new AbortController()
+
+    try {
+      await api.askAssistant(
+        documentId,
+        trimmed,
+        (event) => {
+          switch (event.type) {
+            case 'citations':
+              setStreaming((prev) => ({ content: prev?.content ?? '', citations: event.citations }))
+              break
+            case 'delta':
+              setStreaming((prev) => ({
+                content: (prev?.content ?? '') + event.text,
+                citations: prev?.citations ?? [],
+              }))
+              break
+            case 'done':
+              setStreaming(null)
+              // Reload from the server so ids and timestamps are authoritative.
+              void api.getChatHistory(documentId).then(setHistory)
+              break
+            case 'error':
+              setError(event.message)
+              setStreaming(null)
+              break
+          }
+        },
+        { signal: abortRef.current.signal },
+      )
+    } catch (cause) {
+      if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
+        setError(cause instanceof Error ? cause.message : '提问失败')
+      }
+      setStreaming(null)
+    }
+  }
+
+  async function clearHistory() {
+    await api.clearChatHistory(documentId)
+    setHistory([])
+  }
+
+  return (
+    <section className="assistant" data-testid="assistant-panel">
+      <div className="assistant__summary">
+        <header>
+          <h3>文档摘要</h3>
+          <div className="row">
+            <button type="button" onClick={() => loadSummary(false)} disabled={summaryLoading}>
+              {summaryLoading ? '生成中…' : summary ? '重新加载' : '生成摘要'}
+            </button>
+            {summary && (
+              <button type="button" onClick={() => loadSummary(true)} disabled={summaryLoading}>
+                强制重建
+              </button>
+            )}
+          </div>
+        </header>
+        {summary ? (
+          <div className="assistant__summary-body">{summary}</div>
+        ) : (
+          <p className="muted small">摘要会作为后续提问的上下文，建议先生成一次。</p>
+        )}
+      </div>
+
+      <div className="assistant__log" ref={logRef}>
+        {history.length === 0 && !streaming && (
+          <div className="assistant__prompts">
+            <p className="muted small">试试这些问题：</p>
+            {QUICK_PROMPTS.map((prompt) => (
+              <button type="button" key={prompt} className="chip" onClick={() => void ask(prompt)}>
+                {prompt}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {history.map((message) => (
+          <Message
+            key={message.id}
+            role={message.role}
+            content={message.content}
+            citations={message.citations}
+            onJumpToBlock={onJumpToBlock}
+          />
+        ))}
+
+        {streaming && (
+          <Message
+            role="assistant"
+            content={streaming.content || '思考中…'}
+            citations={streaming.citations}
+            onJumpToBlock={onJumpToBlock}
+          />
+        )}
+      </div>
+
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+
+      <form
+        className="assistant__composer"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void ask(question)
+        }}
+      >
+        <textarea
+          value={question}
+          onChange={(event) => setQuestion(event.target.value)}
+          placeholder="针对这篇文档提问，Enter 发送，Shift+Enter 换行"
+          rows={2}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault()
+              void ask(question)
+            }
+          }}
+        />
+        <div className="assistant__composer-actions">
+          <button type="submit" disabled={!question.trim() || Boolean(streaming)}>
+            发送
+          </button>
+          {streaming && (
+            <button type="button" onClick={() => abortRef.current?.abort()}>
+              停止
+            </button>
+          )}
+          {history.length > 0 && (
+            <button type="button" onClick={() => void clearHistory()}>
+              清空对话
+            </button>
+          )}
+        </div>
+      </form>
+    </section>
+  )
+}
+
+function Message({
+  role,
+  content,
+  citations,
+  onJumpToBlock,
+}: {
+  role: 'user' | 'assistant'
+  content: string
+  citations: Citation[]
+  onJumpToBlock: (blockId: number, page: number) => void
+}) {
+  return (
+    <div className={`assistant__message assistant__message--${role}`}>
+      <div className="assistant__message-body">{content}</div>
+      {role === 'assistant' && citations.length > 0 && (
+        <div className="assistant__citations">
+          {citations.map((citation) => (
+            <button
+              type="button"
+              key={citation.block_id}
+              className="chip chip--citation"
+              title={citation.snippet}
+              onClick={() => onJumpToBlock(citation.block_id, citation.page)}
+            >
+              第 {citation.page} 页
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
