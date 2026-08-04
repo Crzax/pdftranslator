@@ -297,7 +297,11 @@ blockquote {
   padding: 24px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  /* `center` would clip the left overflow once a zoomed page is wider than the
+     pane: the excess splits to both sides but only the right side is
+     scrollable. `safe center` centres while the page fits and falls back to
+     flex-start when it does not, keeping the left edge reachable. */
+  align-items: safe center;
   gap: 24px;
   background: var(--bg);
 }
@@ -378,7 +382,9 @@ blockquote {
 
 /* --- pdf page ------------------------------------------------------------- */
 
-.pdf-page { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+/* min-width keeps the page from being squeezed narrower than its content, which
+   is what makes the left overflow scrollable where `safe center` is unsupported. */
+.pdf-page { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: min-content; }
 .pdf-page__stack { position: relative; box-shadow: var(--shadow); background: #fff; }
 .pdf-page__canvas { display: block; }
 .pdf-page__label { font-size: 11px; color: var(--text-muted); }
