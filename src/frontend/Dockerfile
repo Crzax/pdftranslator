@@ -12,8 +12,17 @@ RUN npm run build
 
 FROM nginx:1.27-alpine AS runtime
 
+# Defaults for a standalone run; Compose overrides MAX_UPLOAD_MB.
+ENV MAX_UPLOAD_MB=100 \
+    BACKEND_HOST=backend \
+    BACKEND_PORT=8000
+
 COPY --from=build /app/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+
+# Files in this directory are rendered with envsubst by the official image's
+# entrypoint before nginx starts, so the config tracks the env vars above.
+# Only the listed variables are substituted — nginx's own $host, $uri etc. survive.
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 
 EXPOSE 80
 

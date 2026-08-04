@@ -119,7 +119,7 @@ npm ci
 npm run build          # 产物在 dist/
 ```
 
-把 `dist/` 交给任意静态服务器，并把 `/api` 反代到后端。`src/frontend/nginx.conf` 可直接用作参考，其中三点必须照做：
+把 `dist/` 交给任意静态服务器，并把 `/api` 反代到后端。`src/frontend/nginx.conf.template` 可用作参考（其中 `${MAX_UPLOAD_MB}` / `${BACKEND_HOST}` / `${BACKEND_PORT}` 是容器启动时由 envsubst 替换的占位符，手写配置时直接填成实际值），其中三点必须照做：
 
 - **`/api` 关闭 `proxy_buffering`** 并放宽读写超时（600s）。助手问答是 SSE 流式的，开着缓冲会导致回答一次性吐出、甚至超时中断。
 - **`client_max_body_size` 与 `MAX_UPLOAD_MB` 匹配**，否则大 PDF 会被 nginx 直接拒掉。
