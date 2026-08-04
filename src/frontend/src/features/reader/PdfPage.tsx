@@ -83,6 +83,12 @@ export function PdfPage({
         const textLayer = textLayerRef.current
         if (textLayer) {
           textLayer.replaceChildren()
+          // pdf.js positions every span with calc(var(--scale-factor) * …px).
+          // Without this variable those calc() expressions are invalid, so all
+          // spans collapse toward the origin: text is still selectable, but the
+          // hit boxes no longer match the glyphs, and a selection resolves to
+          // whatever words happen to sit at the shifted position.
+          textLayer.style.setProperty('--scale-factor', String(scale))
           const textContent = await page.getTextContent()
           if (cancelled) return
           await new pdfjs.TextLayer({

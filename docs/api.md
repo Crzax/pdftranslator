@@ -15,6 +15,40 @@
 
 ---
 
+## 登录
+
+仅在设置了 `APP_PASSWORD` 时生效。未设置时 `/api/auth/status` 会返回
+`required: false`，前端跳过登录页，所有接口直接可用。
+
+会话保存在 HttpOnly Cookie 中，签名密钥由密码派生 —— 因此**改密码即吊销所有
+会话**，而服务重启不会让人掉线（不存服务端状态）。
+
+### `GET /api/auth/status`
+
+```json
+{ "required": true, "authenticated": false }
+```
+
+### `POST /api/auth/login`
+
+```json
+{ "password": "你的密码" }
+```
+
+成功返回 `200` 并下发 Cookie；密码错误返回 `401`（`detail: "密码错误"`）；
+空密码返回 `422`。
+
+### `POST /api/auth/logout`
+
+`204`，清除 Cookie。
+
+### 认证范围
+
+启用后 `/api/*` 全部需要有效会话，未登录返回 `401`（`detail: "请先登录"`）。
+两个例外：`/api/auth/*`（否则无法登录）与 `/api/health`（容器健康检查）。
+
+---
+
 ## 图书馆
 
 ### `GET /api/documents`
@@ -158,6 +192,22 @@ curl -F "file=@paper.pdf" http://localhost:8080/api/documents
 
 取消正在跑的任务，返回最新状态。已完成的部分保留，之后可继续。
 
+### `POST /api/documents/{id}/blocks/{block_id}/translate`
+
+只翻译一个段落。段落已经切分好，读一段不必为整篇付费。
+
+```json
+{ "engine": "google", "target_lang": "zh-CN", "force": false }
+```
+
+返回该段落的 `BlockOut`（含 `translation`）。
+
+- 已有译文默认直接复用、不发起网络请求；`force=true` 才重译。
+- 译文与全文任务**共用同一张表**，因此单段译过的段落会被后续全文翻译跳过，
+  不会重复消耗额度。
+- `block_id` 不属于该文档时返回 `404`；公式与参考文献返回 `502`
+  （`detail` 含「无需翻译」）。
+
 ### `POST /api/translate`
 
 划词翻译——任意文本片段。
@@ -205,11 +255,28 @@ curl -F "file=@paper.pdf" http://localhost:8080/api/documents
   "ai_base_url": "https://integrate.api.nvidia.com/v1",
   "ai_model": "minimaxai/minimax-m3",
   "ai_key_set": true,
+  "ai_auth_scheme": "bearer",
+  "ai_extra_headers": "",
   "proxy": null
 }
 ```
 
 `PUT` 接受上述字段的任意子集，外加只写的 `ai_api_key`。**密钥永不回显**，只通过 `ai_key_set` 反映是否已配置。改动落盘到 `DATA_DIR/runtime.json`，立即生效、无需重启。
+
+**对接自定义鉴权的网关**：部分内部网关不用 Bearer Token，而要求若干自定义
+请求头。此时把 `ai_auth_scheme` 设为 `"none"`（不再发送 `Authorization`），
+并在 `ai_extra_headers` 中按 `名称: 值` 逐行填写（也支持用 `|` 分隔）：
+
+```json
+{
+  "ai_base_url": "http://gateway.internal:8000/v1/some-model",
+  "ai_model": "some-model",
+  "ai_auth_scheme": "none",
+  "ai_extra_headers": "X-Trace-ID: abc\nX-UIN: someone\nX-Token: xxx"
+}
+```
+
+此时无需 `api_key` 也算「已配置」。格式不合的行（无冒号、空值）会被忽略。
 
 ---
 

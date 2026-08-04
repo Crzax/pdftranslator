@@ -71,6 +71,7 @@ docker compose down              # 加 -v 连数据卷一起删
 
 | 想改什么 | 去哪 |
 | --- | --- |
+| 登录、会话签名 | `backend/app/auth.py`、`backend/app/api/auth.py`、`frontend/src/features/auth/` |
 | 段落切分、栏序、分类不准 | `backend/app/pdf/parser.py` |
 | 加一个翻译引擎 | `backend/app/translation/`，见 [translation-engines.md](translation-engines.md) |
 | 翻译任务编排、进度、续跑 | `backend/app/services/translator.py` |
@@ -80,7 +81,10 @@ docker compose down              # 加 -v 连数据卷一起删
 | 检索排序 | `backend/app/services/retrieval.py` |
 | 接口形状、状态码 | `backend/app/api/`、`backend/app/schemas.py` |
 | 数据库表结构 | `backend/app/models.py` |
-| PDF 渲染、覆盖层 | `frontend/src/features/reader/PdfPage.tsx` |
+| PDF 渲染、覆盖层、`--scale-factor` | `frontend/src/features/reader/PdfPage.tsx` |
+| 划词取词时机 | `frontend/src/features/reader/useTextSelection.ts` |
+| 可拖动分栏 | `frontend/src/features/reader/useSplitter.ts` |
+| Markdown 渲染 | `frontend/src/features/assistant/Markdown.tsx` |
 | 段落对位、坐标、选区逻辑 | `frontend/src/features/reader/alignment.ts` |
 | 同步高亮状态 | `frontend/src/features/reader/ReaderPage.tsx` |
 | 右侧译文样式与占位 | `frontend/src/features/reader/TranslationPane.tsx` |
@@ -113,7 +117,7 @@ docker compose down              # 加 -v 连数据卷一起删
 
 ## 测试要求
 
-**改动必须带测试。** 当前 155（后端）+ 66（前端）。
+**改动必须带测试。** 当前 180（后端）+ 119（前端）。
 
 关于该测什么：
 
@@ -121,10 +125,36 @@ docker compose down              # 加 -v 连数据卷一起删
 - 边界比正常路径值钱：越界坐标、反向框、空输入、加密 PDF、限流、令牌过期、跨分片的 SSE 帧。
 - **一切外部网络必须 mock**。后端用 `respx`，前端 stub `fetch`。CI 不该需要密钥或外网。
 - 测试名说清意图。`test_prose_reordered_after_references_is_not_a_citation` 比 `test_classify_3` 有用得多。
+- **静默失效的行为必须有测试**。本项目已经反复吃过这个亏：代码看着对、也不报错，功能就是不生效，只有真机点一遍才发现。踩过的坑见下节，都补了回归测试。
 
 后端的 `api` fixture 会为每个测试重建独立数据目录与应用实例，测试之间不会互相污染。
 
 真实联通性（Google、必应、NVIDIA 接口等）靠人工验证与 CI 的 compose 冒烟测试覆盖，不进单元测试。
+
+## 已知易错点
+
+写前端时特别注意这几处，它们都曾经**静默失效**（不报错、不告警，功能就是不生效）：
+
+1. **`useEffect` 里读 `ref.current` 挂事件监听**。阅读器面板要等 PDF 加载完才挂载，
+   而 `setPdf` 与 `setLoading(false)` 处于不同渲染批次，effect 运行时 ref 仍是
+   `null`，监听**从未挂上**。缩放手势与阅读进度先后栽在这里。
+   → 用 React 的 `onScroll` / `onWheel` 属性，或监听更外层的稳定节点。
+
+2. **组件内状态与全局对象同名**。`ReaderPage` 里有个 `document` 状态（当前 PDF），
+   它会遮蔽全局 `document`，于是 `document.addEventListener` 实际调到了 ORM 对象上。
+   → 写 `window.document`。
+
+3. **pdf.js 文本层的 `--scale-factor`**。pdf.js 用
+   `calc(var(--scale-factor) * …px)` 定位每个 span；变量缺失时 `calc()` 无效，
+   span 全部向原点坍缩。文字**仍然可选**，但命中框与字形错开，划词得到的是页面
+   别处的词。`PdfPage.test.tsx` 专门守着这条，含缩放变化。
+
+4. **裸 `types` 块会替换 nginx 继承的 MIME 映射**，不是追加。只写
+   `types { application/javascript mjs; }` 会让 CSS 与 HTML 退化成
+   `octet-stream`。必须先 `include /etc/nginx/mime.types`。
+
+5. **可拖动分栏的面板不能同时 flex 增长**。要用 `flex: 0 0 auto` + 显式宽/高，
+   否则 flex 会覆盖拖出来的比例。
 
 ## 数据库变更
 
@@ -162,6 +192,28 @@ for b in doc.blocks:
 **AI 相关报错**：错误信息已区分鉴权失败（401）、限流（429）与其他，直接看提示即可。
 
 **前端对不齐或不高亮**：段落框带 `data-testid="block-box-{id}"`、译文行带 `data-block-id`，在浏览器里对一下 id 是否一致，`data-state` 是否变化。
+
+**划词选到的不是想选的词**：几乎一定是文本层与 canvas 错位。在控制台执行
+
+```js
+getComputedStyle(document.querySelector('.pdf-page__text-layer'))
+  .getPropertyValue('--scale-factor')     // 应等于当前缩放，如 "1"、"1.5"
+```
+
+再检查任一 span 的 `getBoundingClientRect()` 是否落在它对应的字形上；宽度为 0
+即说明坍缩了。另一种可能是取词时机——确认选区是在**松手之后**才提交的。
+
+**验证真实交互**：单元测试碰不到 canvas 与原生选区，这类问题只能驱动真实浏览器。
+仓库里不常驻 e2e 依赖，需要时临时装：
+
+```bash
+cd src/frontend
+npx playwright install chromium && npm i -D @playwright/test
+# 然后写一段临时脚本，用 page.mouse 真实拖拽后比对
+#   window.getSelection().toString() 与弹窗里的查询词
+```
+
+关键是**比对「瞄准的词」与「实得的词」**，而不只是断言弹窗出现了。
 
 **看容器里的情况**：
 

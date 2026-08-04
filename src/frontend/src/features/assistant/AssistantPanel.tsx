@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import * as api from '@/api/client'
 import type { ChatMessage, Citation } from '@/api/types'
+import { useSplitter } from '@/features/reader/useSplitter'
 import { Markdown } from './Markdown'
 
 interface AssistantPanelProps {
@@ -37,6 +38,15 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController>()
   const logRef = useRef<HTMLDivElement>(null)
+  // Summary/conversation split: a long summary and a long chat compete for the
+  // same column, so which one gets the room has to be the reader's call.
+  const split = useSplitter({
+    storageKey: 'pdft:assistant-split',
+    initial: 34,
+    min: 12,
+    max: 75,
+    direction: 'vertical',
+  })
 
   useEffect(() => {
     void api.getChatHistory(documentId).then(setHistory).catch(() => setHistory([]))
@@ -120,8 +130,12 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
   }
 
   return (
-    <section className="assistant" data-testid="assistant-panel">
-      <div className="assistant__summary">
+    <section
+      className={`assistant${split.dragging ? ' assistant--dragging' : ''}`}
+      data-testid="assistant-panel"
+      ref={split.containerRef}
+    >
+      <div className="assistant__summary" style={{ height: split.size }}>
         <header>
           <h3>文档摘要</h3>
           <div className="row">
@@ -141,6 +155,13 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
           <p className="muted small">摘要会作为后续提问的上下文，建议先生成一次。</p>
         )}
       </div>
+
+      <div
+        className="splitter splitter--horizontal"
+        title="拖动调整摘要区高度，双击复位"
+        aria-label="调整摘要与对话的高度比例"
+        {...split.handleProps}
+      />
 
       <div className="assistant__log" ref={logRef}>
         {history.length === 0 && !streaming && (

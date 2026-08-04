@@ -290,7 +290,9 @@ blockquote {
 
 .reader__body { flex: 1; display: flex; min-height: 0; }
 .reader__pdf {
-  flex: 1;
+  /* Width comes from the splitter; flex-grow would fight it. */
+  flex: 0 0 auto;
+  min-width: 0;
   overflow: auto;
   padding: 24px;
   display: flex;
@@ -300,20 +302,78 @@ blockquote {
   background: var(--bg);
 }
 .reader__side {
-  width: 44%;
-  min-width: 320px;
-  max-width: 720px;
-  border-left: 1px solid var(--border);
+  /* Takes whatever the PDF pane leaves. */
+  flex: 1 1 auto;
+  min-width: 0;
   background: var(--surface);
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
+/* While dragging, suppress selection and pointer events inside the panes so a
+   fast drag cannot start highlighting text or land on a paragraph. */
+.reader__body--dragging { cursor: col-resize; user-select: none; }
+.reader__body--dragging .reader__pdf,
+.reader__body--dragging .reader__side { pointer-events: none; }
+
 /* On narrow screens the two panes stack instead of squeezing. */
 @media (max-width: 900px) {
   .reader__body { flex-direction: column; }
-  .reader__side { width: 100%; max-width: none; border-left: none; border-top: 1px solid var(--border); }
+  /* Stacked panes share the height evenly; an explicit width would break it. */
+  .reader__pdf { width: 100% !important; flex: 1 1 auto; }
+  .reader__side { width: 100%; border-top: 1px solid var(--border); }
+  .splitter--vertical { display: none; }
+}
+
+/* --- splitter ------------------------------------------------------------- */
+
+/* A thin grab strip with a wider invisible hit area, so it is easy to grab
+   without stealing space from the panes. */
+.splitter {
+  position: relative;
+  flex: 0 0 auto;
+  background: var(--border);
+  border: none;
+  padding: 0;
+  transition: background 0.15s;
+}
+.splitter::before {
+  content: '';
+  position: absolute;
+  /* Extends the hit area past the visible line. */
+  inset: -3px;
+}
+.splitter::after {
+  content: '';
+  position: absolute;
+  border-radius: 2px;
+  background: var(--text-muted);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.splitter:hover, .splitter[data-dragging='true'] { background: var(--accent); }
+.splitter:hover::after, .splitter[data-dragging='true']::after { opacity: 0.9; }
+.splitter:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Vertical divider: splits left/right. */
+.splitter--vertical { width: 4px; cursor: col-resize; }
+.splitter--vertical::after {
+  top: 50%;
+  left: 1px;
+  width: 2px;
+  height: 28px;
+  transform: translateY(-50%);
+}
+
+/* Horizontal divider: splits top/bottom. */
+.splitter--horizontal { height: 4px; cursor: row-resize; }
+.splitter--horizontal::after {
+  left: 50%;
+  top: 1px;
+  height: 2px;
+  width: 28px;
+  transform: translateX(-50%);
 }
 
 /* --- pdf page ------------------------------------------------------------- */
@@ -325,24 +385,44 @@ blockquote {
 .pdf-page__error { color: var(--danger); font-size: 12px; }
 
 /* pdf.js text layer: invisible glyphs positioned over the canvas so the
-   browser's own text selection works. */
+   browser's own text selection works.
+   These rules mirror pdfjs-dist/web/pdf_viewer.css — the span geometry pdf.js
+   emits assumes them, and `--scale-factor` (set per page in PdfPage) is what
+   makes its calc() offsets resolve. Getting either wrong leaves the hit boxes
+   misaligned from the visible glyphs, so a selection returns the wrong words. */
 .pdf-page__text-layer {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  overflow: clip;
   line-height: 1;
   opacity: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
   z-index: 3;
 }
 .pdf-page__text-layer :is(span, br) {
   position: absolute;
   white-space: pre;
   cursor: text;
-  transform-origin: 0 0;
+  transform-origin: 0% 0%;
   color: transparent;
 }
+/* Marked-content wrappers are structural: giving them size would offset their
+   children. */
+.pdf-page__text-layer span.markedContent { top: 0; height: 0; }
+.pdf-page__text-layer > :not(.markedContent),
+.pdf-page__text-layer .markedContent span:not(.markedContent) { z-index: 1; }
 .pdf-page__text-layer ::selection { background: rgba(37, 99, 235, 0.35); }
-.pdf-page__text-layer span[role='presentation'] { color: transparent; }
+.pdf-page__text-layer .endOfContent {
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
 
 /* Highlight layer, painted between the canvas and the selectable text layer.
    Fully click-through: hover and clicks are resolved from the text layer's
@@ -460,7 +540,16 @@ blockquote {
 /* --- assistant ------------------------------------------------------------ */
 
 .assistant { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.assistant__summary { padding: 12px 16px; border-bottom: 1px solid var(--border); max-height: 34%; overflow: auto; }
+.assistant__summary {
+  padding: 12px 16px;
+  /* Height comes from the splitter; flex must not override it. */
+  flex: 0 0 auto;
+  overflow: auto;
+  min-height: 0;
+}
+.assistant--dragging { cursor: row-resize; user-select: none; }
+.assistant--dragging .assistant__summary,
+.assistant--dragging .assistant__log { pointer-events: none; }
 .assistant__summary header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .assistant__summary header button { font-size: 12px; padding: 4px 10px; }
 .assistant__summary-body { font-size: 13px; }

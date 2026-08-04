@@ -17,6 +17,7 @@ import type { PDFDocumentProxy } from './pdfjs'
 import { loadDocument } from './pdfjs'
 import { SelectionPopover } from './SelectionPopover'
 import { TranslationPane } from './TranslationPane'
+import { useSplitter } from './useSplitter'
 import { useTextSelection } from './useTextSelection'
 
 const JOB_POLL_MS = 1200
@@ -49,6 +50,9 @@ export function ReaderPage() {
   const savedPageRef = useRef<number | null>(null)
   const [restoredPage, setRestoredPage] = useState<number | null>(null)
   const [selection, clearSelection] = useTextSelection(pdfPaneRef)
+
+  // Left/right split, persisted so an adjusted layout survives a reload.
+  const split = useSplitter({ storageKey: 'pdft:reader-split', initial: 56, min: 25, max: 80 })
 
   const pages = useMemo(() => groupByPage(blocks), [blocks])
   const progress = useMemo(() => translationProgress(blocks), [blocks])
@@ -404,8 +408,16 @@ export function ReaderPage() {
         </p>
       )}
 
-      <div className="reader__body">
-        <div className="reader__pdf" ref={pdfPaneRef} onScroll={handlePaneScroll}>
+      <div
+        className={`reader__body${split.dragging ? ' reader__body--dragging' : ''}`}
+        ref={split.containerRef}
+      >
+        <div
+          className="reader__pdf"
+          ref={pdfPaneRef}
+          onScroll={handlePaneScroll}
+          style={{ width: split.size }}
+        >
           {pdf ? (
             Array.from({ length: pdf.numPages }, (_, index) => index + 1).map((pageNumber) => (
               <PdfPage
@@ -424,6 +436,13 @@ export function ReaderPage() {
             <p className="page-state">PDF 加载中…</p>
           )}
         </div>
+
+        <div
+          className="splitter splitter--vertical"
+          title="拖动调整宽度，双击复位"
+          aria-label="调整原文与译文的宽度比例"
+          {...split.handleProps}
+        />
 
         <aside className="reader__side">
           {panel === 'translation' ? (

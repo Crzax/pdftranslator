@@ -48,9 +48,11 @@ WEB_PORT=9000 docker compose up -d
 ```
 /data
 ├── library.db      SQLite（文档、段落、译文、单词本、会话）
-├── runtime.json    界面里改过的设置（含 AI 密钥）
+├── runtime.json    界面里改过的设置（含 AI 密钥与自定义请求头）
 └── uploads/        PDF 原文件，按内容哈希命名
 ```
+
+注意：分栏比例等纯界面偏好存在浏览器 `localStorage`，不在此目录，换浏览器会回到默认值。
 
 ### 备份
 
@@ -129,7 +131,13 @@ npm run build          # 产物在 dist/
 
 ## 公网部署
 
-这个应用**没有登录与鉴权**（单用户设计）。直接暴露到公网意味着任何人都能读你的文档、用你的 AI 额度。务必在反代层加一层保护：
+**先设置登录密码**。在 `.env` 里填 `APP_PASSWORD`，应用即启用登录页（会话为
+HttpOnly Cookie，改密码会吊销所有既有会话）。留空则完全不启用认证——那只适合
+可信内网。
+
+随机端口只能让服务不容易被人工发现，**挡不住扫描器**，不能替代密码。
+
+在此之上，若要 HTTPS 与更严格的隔离，再叠一层反代：
 
 ```nginx
 server {
@@ -139,9 +147,9 @@ server {
     ssl_certificate     /etc/letsencrypt/live/reader.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/reader.example.com/privkey.pem;
 
-    # 最简单的一层：HTTP Basic 认证
-    auth_basic "PDF Translator";
-    auth_basic_user_file /etc/nginx/.htpasswd;
+    # 应用自带登录页；如需再加一层，可叠 Basic 认证
+    # auth_basic "PDF Translator";
+    # auth_basic_user_file /etc/nginx/.htpasswd;
 
     client_max_body_size 128m;
 

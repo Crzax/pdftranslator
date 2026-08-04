@@ -152,9 +152,7 @@ async def translate_single_block(
     if not _should_translate(block):
         raise TranslationError("该段落无需翻译（公式或参考文献）")
 
-    results, _ = await _translate_with_fallback(
-        engine_name, [block.text], source_lang, target_lang
-    )
+    results, _ = await _translate_with_fallback(engine_name, [block.text], source_lang, target_lang)
     translated = results[0].strip()
     if not translated:
         raise TranslationError("翻译引擎返回了空结果")
