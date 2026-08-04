@@ -179,8 +179,16 @@ export const deleteWord = (id: number) => request<void>(`/vocabulary/${id}`, { m
 
 // --- assistant -------------------------------------------------------------
 
-export const getDocumentSummary = (id: number, force = false) =>
-  request<DocumentSummaryText>(`/documents/${id}/assistant/summary${query({ force })}`)
+export const getDocumentSummary = (
+  id: number,
+  options: { force?: boolean; cachedOnly?: boolean } = {},
+) =>
+  request<DocumentSummaryText>(
+    `/documents/${id}/assistant/summary${query({
+      force: options.force,
+      cached_only: options.cachedOnly,
+    })}`,
+  )
 
 export const getChatHistory = (id: number) =>
   request<ChatMessage[]>(`/documents/${id}/assistant/history`)

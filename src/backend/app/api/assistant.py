@@ -29,12 +29,19 @@ async def _load(session: AsyncSession, document_id: int):
 async def get_summary(
     document_id: int,
     force: bool = False,
+    cached_only: bool = False,
     session: AsyncSession = Depends(get_session),
 ):
-    """Whole-document summary. Generated once, then served from cache."""
+    """Whole-document summary. Generated once, then served from cache.
+
+    `cached_only=true` never calls the model — it lets the reader show an
+    existing summary on open without spending tokens.
+    """
     document = await _load(session, document_id)
     try:
-        summary, model, cached = await assistant.build_summary(session, document, force)
+        summary, model, cached = await assistant.build_summary(
+            session, document, force, cached_only
+        )
     except assistant.AssistantError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return SummaryOut(document_id=document_id, summary=summary, model=model, cached=cached)

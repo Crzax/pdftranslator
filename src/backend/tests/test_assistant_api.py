@@ -131,6 +131,39 @@ async def test_summary_of_missing_document_is_404(api: httpx.AsyncClient):
     assert (await api.get("/api/documents/999/assistant/summary")).status_code == 404
 
 
+@respx.mock
+async def test_cached_only_summary_never_calls_the_model(api: httpx.AsyncClient, pdf_bytes: bytes):
+    """Opening the reader shows any existing summary without spending tokens."""
+    await _configure_ai(api)
+    route = respx.post(AI_URL).mock(return_value=_completion("摘要内容"))
+    document = await _ready_document(api, pdf_bytes)
+    url = f"/api/documents/{document['id']}/assistant/summary"
+
+    empty = (await api.get(url, params={"cached_only": True})).json()
+    assert empty["summary"] == ""
+    assert route.call_count == 0
+
+    await api.get(url)  # generate once
+    assert route.call_count == 1
+
+    warm = (await api.get(url, params={"cached_only": True})).json()
+    assert warm["summary"] == "摘要内容"
+    assert warm["cached"] is True
+    assert route.call_count == 1
+
+
+async def test_cached_only_summary_works_without_ai_configured(
+    api: httpx.AsyncClient, pdf_bytes: bytes
+):
+    """No key configured must not turn the reader's opening fetch into an error."""
+    document = await _ready_document(api, pdf_bytes)
+    response = await api.get(
+        f"/api/documents/{document['id']}/assistant/summary", params={"cached_only": True}
+    )
+    assert response.status_code == 200
+    assert response.json()["summary"] == ""
+
+
 # --- ask -------------------------------------------------------------------
 
 

@@ -39,6 +39,11 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
 
   useEffect(() => {
     void api.getChatHistory(documentId).then(setHistory).catch(() => setHistory([]))
+    // Show an existing summary for free; generating one is an explicit action.
+    void api
+      .getDocumentSummary(documentId, { cachedOnly: true })
+      .then((result) => setSummary(result.summary))
+      .catch(() => {})
     return () => abortRef.current?.abort()
   }, [documentId])
 
@@ -52,7 +57,7 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
       setSummaryLoading(true)
       setError(null)
       try {
-        const result = await api.getDocumentSummary(documentId, force)
+        const result = await api.getDocumentSummary(documentId, { force })
         setSummary(result.summary)
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : '摘要生成失败')

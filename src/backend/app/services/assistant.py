@@ -104,12 +104,18 @@ def _source_excerpt(passages: list[Passage]) -> str:
 
 
 async def build_summary(
-    session: AsyncSession, document: Document, force: bool = False
+    session: AsyncSession, document: Document, force: bool = False, cached_only: bool = False
 ) -> tuple[str, str, bool]:
-    """Return (summary, model, cached). Generates and caches on first request."""
+    """Return (summary, model, cached). Generates and caches on first request.
+
+    With `cached_only`, never calls the model: returns an empty summary when
+    nothing is cached, so the UI can show a previous summary for free on load.
+    """
     cached = await session.get(DocumentSummary, document.id)
     if cached is not None and not force:
         return cached.summary, cached.model, True
+    if cached_only:
+        return "", "", False
 
     ai = get_ai_client()
     if not ai.is_configured():
