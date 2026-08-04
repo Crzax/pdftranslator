@@ -15,7 +15,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _package_name(spec: str) -> str:
-    """"sqlalchemy[asyncio]>=2.0" -> "sqlalchemy"."""
+    """Strip extras and version markers: `sqlalchemy[asyncio]>=2.0` -> `sqlalchemy`."""
     return re.split(r"[\[<>=!;]", spec, maxsplit=1)[0].strip().lower()
 
 
