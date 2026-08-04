@@ -1,0 +1,290 @@
+"""The AI assistant: document summaries and grounded question answering.
+
+A summary is generated once per document and cached, then reused as the standing
+context for every question. Questions additionally retrieve the most relevant
+paragraphs via BM25, so a long paper can be queried in detail without sending all
+of it to the model.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import AsyncIterator
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Block, BlockTranslation, ChatMessage, Document, DocumentSummary
+from app.runtime_config import get_runtime_config
+from app.services.retrieval import BM25Index, Passage, ScoredPassage
+from app.translation import TranslationError, get_ai_client
+
+logger = logging.getLogger(__name__)
+
+# Characters of source text fed to the summariser. Enough for a long paper's
+# structure without blowing past a small model's context window.
+_SUMMARY_CHAR_BUDGET = 14_000
+# Turns of prior conversation replayed to the model.
+_HISTORY_TURNS = 6
+# Characters per retrieved paragraph included in the prompt.
+_PASSAGE_CHAR_LIMIT = 1_200
+
+_SUMMARY_PROMPT = (
+    "你是学术文献助手。请阅读以下文献内容，用中文输出结构化摘要：\n"
+    "1. **研究问题**：这篇文章要解决什么问题。\n"
+    "2. **方法**：采用了什么方法或架构。\n"
+    "3. **主要结论**：得到了哪些结果。\n"
+    "4. **关键贡献**：3-5 条要点。\n"
+    "只依据给定内容作答，不要编造未出现的信息。"
+)
+
+_ANSWER_SYSTEM = (
+    "你是严谨的学术文献阅读助手，正在帮助用户理解一篇文档。\n"
+    "规则：\n"
+    "1. 仅依据【文档摘要】与【相关段落】回答，不要编造。\n"
+    "2. 若资料不足以回答，直接说明缺少哪些信息，并建议用户查看哪一部分。\n"
+    "3. 引用具体内容时标注页码，格式如（第 3 页）。\n"
+    "4. 用中文回答，条理清晰，必要时分点。"
+)
+
+
+class AssistantError(RuntimeError):
+    """The assistant could not produce a result."""
+
+
+async def load_passages(session: AsyncSession, document_id: int) -> list[Passage]:
+    """All paragraphs of a document, paired with translations when available."""
+    config = get_runtime_config()
+    rows = (
+        await session.execute(
+            select(Block, BlockTranslation.text)
+            .outerjoin(
+                BlockTranslation,
+                (BlockTranslation.block_id == Block.id)
+                & (BlockTranslation.target_lang == config.default_target_lang),
+            )
+            .where(Block.document_id == document_id, Block.kind != "reference")
+            .order_by(Block.page, Block.index)
+        )
+    ).all()
+
+    passages: list[Passage] = []
+    seen: set[int] = set()
+    for block, translation in rows:
+        # The outer join can repeat a block once per engine; keep the first.
+        if block.id in seen or not block.text.strip():
+            continue
+        seen.add(block.id)
+        passages.append(
+            Passage(
+                block_id=block.id,
+                page=block.page,
+                text=block.text,
+                translation=translation or "",
+            )
+        )
+    return passages
+
+
+def _source_excerpt(passages: list[Passage]) -> str:
+    """Head of the document, trimmed to the summary budget."""
+    parts: list[str] = []
+    used = 0
+    for passage in passages:
+        text = passage.text.strip()
+        if used + len(text) > _SUMMARY_CHAR_BUDGET:
+            remaining = _SUMMARY_CHAR_BUDGET - used
+            if remaining > 200:
+                parts.append(text[:remaining])
+            break
+        parts.append(text)
+        used += len(text)
+    return "\n\n".join(parts)
+
+
+async def build_summary(
+    session: AsyncSession, document: Document, force: bool = False
+) -> tuple[str, str, bool]:
+    """Return (summary, model, cached). Generates and caches on first request."""
+    cached = await session.get(DocumentSummary, document.id)
+    if cached is not None and not force:
+        return cached.summary, cached.model, True
+
+    ai = get_ai_client()
+    if not ai.is_configured():
+        raise AssistantError("尚未配置 AI 接口，请在设置中填写 base_url 与 api_key")
+
+    passages = await load_passages(session, document.id)
+    if not passages:
+        raise AssistantError("文档尚未解析出正文，无法生成摘要")
+
+    excerpt = _source_excerpt(passages)
+    try:
+        summary = await ai.complete(
+            [
+                {"role": "system", "content": _SUMMARY_PROMPT},
+                {"role": "user", "content": f"文献标题：{document.title}\n\n{excerpt}"},
+            ],
+            temperature=0.3,
+            max_tokens=2000,
+        )
+    except TranslationError as exc:
+        raise AssistantError(str(exc)) from exc
+    if not summary.strip():
+        raise AssistantError("AI 返回了空摘要，请稍后重试")
+
+    model = get_runtime_config().ai_model
+    if cached is None:
+        session.add(DocumentSummary(document_id=document.id, summary=summary, model=model))
+    else:
+        cached.summary, cached.model = summary, model
+    await session.commit()
+    return summary, model, False
+
+
+async def _summary_for_context(session: AsyncSession, document: Document) -> str:
+    """Cached summary if present; never generates one just to answer a question."""
+    cached = await session.get(DocumentSummary, document.id)
+    return cached.summary if cached else ""
+
+
+def _format_passages(scored) -> str:
+    blocks = []
+    for item in scored:
+        passage = item.passage
+        text = passage.text[:_PASSAGE_CHAR_LIMIT]
+        entry = f"[第 {passage.page} 页] {text}"
+        if passage.translation:
+            entry += f"\n（译文）{passage.translation[:_PASSAGE_CHAR_LIMIT]}"
+        blocks.append(entry)
+    return "\n\n".join(blocks)
+
+
+async def _history(session: AsyncSession, document_id: int) -> list[dict[str, str]]:
+    rows = list(
+        (
+            await session.scalars(
+                select(ChatMessage)
+                .where(ChatMessage.document_id == document_id)
+                .order_by(ChatMessage.id.desc())
+                .limit(_HISTORY_TURNS)
+            )
+        ).all()
+    )
+    return [{"role": m.role, "content": m.content} for m in reversed(rows)]
+
+
+async def ask(
+    session: AsyncSession, document: Document, question: str, top_k: int = 6
+) -> AsyncIterator[dict[str, object]]:
+    """Answer a question about a document, streaming the reply.
+
+    Yields `{"type": "citations", ...}` first so the UI can show sources
+    immediately, then `{"type": "delta", ...}` chunks, then a final
+    `{"type": "done", ...}`. Both turns are persisted.
+    """
+    ai = get_ai_client()
+    if not ai.is_configured():
+        raise AssistantError("尚未配置 AI 接口，请在设置中填写 base_url 与 api_key")
+
+    passages = await load_passages(session, document.id)
+    if not passages:
+        raise AssistantError("文档尚未解析出正文，无法回答")
+
+    scored = BM25Index(passages).search(question, top_k)
+    # A question sharing no terms with the document still deserves an answer
+    # grounded in something, so fall back to the opening paragraphs.
+    if not scored:
+        scored = [ScoredPassage(p, 0.0) for p in passages[:top_k]]
+
+    citations = [
+        {
+            "block_id": item.passage.block_id,
+            "page": item.passage.page,
+            "snippet": item.passage.text[:160],
+        }
+        for item in scored
+    ]
+
+    summary = await _summary_for_context(session, document)
+    context_parts = [f"文档标题：{document.title}"]
+    if summary:
+        context_parts.append(f"【文档摘要】\n{summary}")
+    context_parts.append(f"【相关段落】\n{_format_passages(scored)}")
+    context_parts.append(f"【用户问题】\n{question}")
+
+    messages = [
+        {"role": "system", "content": _ANSWER_SYSTEM},
+        *await _history(session, document.id),
+        {"role": "user", "content": "\n\n".join(context_parts)},
+    ]
+
+    session.add(ChatMessage(document_id=document.id, role="user", content=question, citations="[]"))
+    await session.commit()
+
+    yield {"type": "citations", "citations": citations}
+
+    chunks: list[str] = []
+    try:
+        async for delta in ai.stream(messages, temperature=0.3, max_tokens=3000):
+            chunks.append(delta)
+            yield {"type": "delta", "text": delta}
+    except TranslationError as exc:
+        # Persist the failure so the transcript explains the gap.
+        session.add(
+            ChatMessage(
+                document_id=document.id,
+                role="assistant",
+                content=f"（回答失败：{exc}）",
+                citations=json.dumps(citations, ensure_ascii=False),
+            )
+        )
+        await session.commit()
+        yield {"type": "error", "message": str(exc)}
+        return
+
+    answer = "".join(chunks).strip() or "（AI 未返回内容）"
+    session.add(
+        ChatMessage(
+            document_id=document.id,
+            role="assistant",
+            content=answer,
+            citations=json.dumps(citations, ensure_ascii=False),
+        )
+    )
+    await session.commit()
+    yield {"type": "done", "content": answer, "citations": citations}
+
+
+async def list_history(session: AsyncSession, document_id: int) -> list[dict[str, object]]:
+    rows = list(
+        (
+            await session.scalars(
+                select(ChatMessage)
+                .where(ChatMessage.document_id == document_id)
+                .order_by(ChatMessage.id)
+            )
+        ).all()
+    )
+    out: list[dict[str, object]] = []
+    for message in rows:
+        try:
+            citations = json.loads(message.citations or "[]")
+        except json.JSONDecodeError:
+            citations = []
+        out.append(
+            {
+                "id": message.id,
+                "role": message.role,
+                "content": message.content,
+                "citations": citations,
+                "created_at": message.created_at,
+            }
+        )
+    return out
+
+
+async def clear_history(session: AsyncSession, document_id: int) -> None:
+    await session.execute(delete(ChatMessage).where(ChatMessage.document_id == document_id))
+    await session.commit()
