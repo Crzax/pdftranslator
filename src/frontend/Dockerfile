@@ -12,6 +12,9 @@ RUN npm run build
 
 FROM nginx:1.27-alpine AS runtime
 
+# Not in the base image; needed to hash the Basic auth password at startup.
+RUN apk add --no-cache openssl
+
 # Defaults for a standalone run; Compose overrides MAX_UPLOAD_MB.
 ENV MAX_UPLOAD_MB=100 \
     BACKEND_HOST=backend \
@@ -24,9 +27,14 @@ COPY --from=build /app/dist /usr/share/nginx/html
 # Only the listed variables are substituted — nginx's own $host, $uri etc. survive.
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 
+# Numbered 25 so it runs after the image's own 20-envsubst step.
+COPY docker-entrypoint.d/25-basic-auth.sh /docker-entrypoint.d/25-basic-auth.sh
+RUN chmod +x /docker-entrypoint.d/25-basic-auth.sh
+
 EXPOSE 80
 
+# Probes a static asset rather than /, which returns 401 once auth is enabled.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD wget --spider -q http://127.0.0.1/ || exit 1
+    CMD wget --spider -q http://127.0.0.1/healthz || exit 1
 
 CMD ["nginx", "-g", "daemon off;"]

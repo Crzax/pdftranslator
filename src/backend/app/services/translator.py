@@ -18,7 +18,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Block, BlockTranslation, Document, TranslationCache
 from app.runtime_config import get_runtime_config
-from app.translation import TranslationError, cache_key, get_engine
+from app.translation import TranslationError, cache_key, fallback_chain, get_engine
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +71,15 @@ async def translate_selection(
     if cached is not None:
         return cached.translated_text, engine_name, source_lang, target_lang, True
 
-    engine = get_engine(engine_name)
-    translated = await engine.translate_one(text, source_lang, target_lang)
+    translated, used_engine = await _translate_with_fallback(
+        engine_name, [text], source_lang, target_lang
+    )
+    result = translated[0]
+
+    # Cache under the engine that actually produced the result, so a later
+    # request for that engine reuses it and the reported engine stays honest.
+    if used_engine != engine_name:
+        key = cache_key(text, used_engine, source_lang, target_lang)
 
     # Concurrent identical selections race here; the upsert makes the loser a no-op.
     await session.execute(
@@ -80,15 +87,39 @@ async def translate_selection(
         .values(
             key=key,
             source_text=text,
-            translated_text=translated,
-            engine=engine_name,
+            translated_text=result,
+            engine=used_engine,
             source_lang=source_lang,
             target_lang=target_lang,
         )
         .on_conflict_do_nothing(index_elements=[TranslationCache.key])
     )
     await session.commit()
-    return translated, engine_name, source_lang, target_lang, False
+    return result, used_engine, source_lang, target_lang, False
+
+
+async def _translate_with_fallback(
+    engine_name: str, texts: list[str], source_lang: str, target_lang: str
+) -> tuple[list[str], str]:
+    """Translate via `engine_name`, trying other free engines if it fails.
+
+    Returns the results plus the engine that produced them. Raises the *first*
+    engine's error when everything fails — that is the one the user asked for,
+    so its message is the most actionable.
+    """
+    chain = fallback_chain(engine_name)
+    first_error: TranslationError | None = None
+
+    for engine in chain:
+        try:
+            return await engine.translate(texts, source_lang, target_lang), engine.name
+        except TranslationError as exc:
+            if first_error is None:
+                first_error = exc
+            if engine is not chain[-1]:
+                logger.warning("引擎 %s 失败，尝试下一个：%s", engine.name, exc)
+
+    raise first_error or TranslationError("没有可用的翻译引擎")
 
 
 # --- document translation --------------------------------------------------
@@ -118,9 +149,13 @@ async def _translate_chunk(
     if not translatable:
         return 0
 
-    engine = get_engine(engine_name)
-    results = await engine.translate([b.text for b in translatable], source_lang, target_lang)
+    results, _ = await _translate_with_fallback(
+        engine_name, [b.text for b in translatable], source_lang, target_lang
+    )
 
+    # Stored under the *requested* engine even when a backup produced the text.
+    # The reader queries blocks by engine, so filing a fallback chunk under the
+    # backup's name would leave visible gaps in the side-by-side view.
     rows = [
         {
             "block_id": block.id,

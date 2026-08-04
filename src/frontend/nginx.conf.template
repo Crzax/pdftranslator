@@ -3,13 +3,37 @@ server {
     server_name _;
     root /usr/share/nginx/html;
 
+    # nginx's bundled mime.types has no entry for .mjs, so the pdf.js worker
+    # would be served as octet-stream and the browser refuses to load it as an
+    # ES module ("Failed to fetch dynamically imported module").
+    # A bare `types` block REPLACES the inherited map, so re-include it first —
+    # otherwise CSS and HTML fall back to octet-stream too.
+    include /etc/nginx/mime.types;
+    types {
+        application/javascript mjs;
+    }
+
     # Substituted at container start from MAX_UPLOAD_MB, so raising the backend
     # limit does not leave nginx rejecting the same file with an opaque 413.
     client_max_body_size ${MAX_UPLOAD_MB}m;
 
+    # Password protection. The generated .htpasswd is empty when AUTH_USER is
+    # unset, and an empty file makes nginx reject every request — so the
+    # entrypoint writes a config snippet that either enables or disables this.
+    include /etc/nginx/auth.conf;
+
     gzip on;
     gzip_types text/css application/javascript application/json image/svg+xml;
     gzip_min_length 1024;
+
+    # Container healthcheck target: must stay reachable without credentials,
+    # or Docker would report the container unhealthy once auth is on.
+    location = /healthz {
+        auth_basic off;
+        access_log off;
+        add_header Content-Type text/plain;
+        return 200 "ok\n";
+    }
 
     # Hashed bundles are immutable; index.html must never be cached or users
     # keep loading a stale app after a deploy.

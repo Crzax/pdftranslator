@@ -88,7 +88,10 @@ async def test_cache_is_keyed_per_target_language(api: httpx.AsyncClient):
 
 @respx.mock
 async def test_selection_translation_reports_engine_failure(api: httpx.AsyncClient):
+    """With every free engine down, the requested engine's error is surfaced."""
     respx.get(GOOGLE_URL).mock(return_value=httpx.Response(503))
+    respx.get("https://www.bing.com/translator").mock(return_value=httpx.Response(500))
+    respx.get("https://api.mymemory.translated.net/get").mock(return_value=httpx.Response(500))
     response = await api.post("/api/translate", json={"text": "hello"})
     assert response.status_code == 502
     assert "Google" in response.json()["detail"]
@@ -302,3 +305,102 @@ async def test_settings_change_switches_the_default_engine(api: httpx.AsyncClien
     assert body["engine"] == "mymemory"
     assert body["translated_text"] == "记忆库译文"
     assert route.call_count == 1
+
+
+# --- engine fallback -------------------------------------------------------
+
+MYMEMORY_URL = "https://api.mymemory.translated.net/get"
+
+
+def _mymemory(text: str = "备用译文"):
+    return httpx.Response(
+        200, json={"responseStatus": 200, "responseData": {"translatedText": text}}
+    )
+
+
+@respx.mock
+async def test_selection_falls_back_when_primary_engine_fails(api: httpx.AsyncClient):
+    """A blocked or throttled engine must not fail the request outright."""
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(503))
+    respx.get("https://www.bing.com/translator").mock(return_value=httpx.Response(500))
+    respx.get(MYMEMORY_URL).mock(return_value=_mymemory("注意力机制"))
+
+    response = await api.post("/api/translate", json={"text": "attention"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["translated_text"] == "注意力机制"
+    # The reported engine is the one that actually answered, not the one asked for.
+    assert body["engine"] == "mymemory"
+
+
+@respx.mock
+async def test_selection_reports_the_requested_engine_error_when_all_fail(
+    api: httpx.AsyncClient,
+):
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(503))
+    respx.get("https://www.bing.com/translator").mock(return_value=httpx.Response(500))
+    respx.get(MYMEMORY_URL).mock(return_value=httpx.Response(500))
+
+    response = await api.post("/api/translate", json={"text": "attention"})
+    assert response.status_code == 502
+    # Google was requested, so its message is the actionable one.
+    assert "Google" in response.json()["detail"]
+
+
+@respx.mock
+async def test_ai_engine_is_never_an_implicit_fallback(api: httpx.AsyncClient):
+    """Falling back to a paid engine without being asked would spend money."""
+    await api.put(
+        "/api/settings",
+        json={"ai_base_url": "https://ai.example.com/v1", "ai_api_key": "k", "ai_model": "m"},
+    )
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(503))
+    respx.get("https://www.bing.com/translator").mock(return_value=httpx.Response(500))
+    respx.get(MYMEMORY_URL).mock(return_value=httpx.Response(500))
+    ai_route = respx.post("https://ai.example.com/v1/chat/completions").mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": {"content": "译文"}}]})
+    )
+
+    response = await api.post("/api/translate", json={"text": "attention"})
+    assert response.status_code == 502
+    assert ai_route.call_count == 0
+
+
+@respx.mock
+async def test_ai_engine_does_not_fall_back_to_free_engines(api: httpx.AsyncClient):
+    """Choosing AI explicitly means its failure should surface, not be masked."""
+    await api.put(
+        "/api/settings",
+        json={"ai_base_url": "https://ai.example.com/v1", "ai_api_key": "k", "ai_model": "m"},
+    )
+    respx.post("https://ai.example.com/v1/chat/completions").mock(
+        return_value=httpx.Response(401, json={"error": {"message": "bad key"}})
+    )
+    google_route = respx.get(GOOGLE_URL).mock(side_effect=_google_echo())
+
+    response = await api.post("/api/translate", json={"text": "x", "engine": "ai"})
+    assert response.status_code == 502
+    assert "鉴权失败" in response.json()["detail"]
+    assert google_route.call_count == 0
+
+
+@respx.mock
+async def test_document_fallback_stores_under_the_requested_engine(
+    api: httpx.AsyncClient, pdf_bytes: bytes
+):
+    """Otherwise the reader, which filters by engine, would show empty rows."""
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(503))
+    respx.get("https://www.bing.com/translator").mock(return_value=httpx.Response(500))
+    respx.get(MYMEMORY_URL).mock(return_value=_mymemory("备用译文"))
+
+    document = await _ready_document(api, pdf_bytes)
+    await api.post(f"/api/documents/{document['id']}/translate", json={"engine": "google"})
+    job = await _wait_job(api, document["id"])
+    assert job["status"] == "done", job
+
+    blocks = (
+        await api.get(f"/api/documents/{document['id']}/blocks", params={"engine": "google"})
+    ).json()["blocks"]
+    translated = [b for b in blocks if b["translation"]]
+    assert translated, "回退产生的译文应可在所选引擎下读取"
+    assert all(b["translation"] == "备用译文" for b in translated)

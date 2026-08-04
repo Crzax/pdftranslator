@@ -185,8 +185,11 @@ async def test_lookup_uses_ai_when_dictionary_has_nothing(api: httpx.AsyncClient
 
 @respx.mock
 async def test_lookup_reports_total_failure(api: httpx.AsyncClient):
+    """Dictionary miss plus every translation engine down leaves nothing to show."""
     respx.get(url__startswith=DICT_URL).mock(return_value=httpx.Response(404))
     respx.get(GOOGLE_URL).mock(return_value=httpx.Response(500))
+    respx.get("https://www.bing.com/translator").mock(return_value=httpx.Response(500))
+    respx.get("https://api.mymemory.translated.net/get").mock(return_value=httpx.Response(500))
     response = await api.get("/api/vocabulary/lookup", params={"word": "whatever"})
     assert response.status_code == 502
 

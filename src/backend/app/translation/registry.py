@@ -67,6 +67,25 @@ def get_engine(name: str | None = None) -> TranslationEngine:
     return engine
 
 
+def fallback_chain(primary: str | None = None) -> list[TranslationEngine]:
+    """The chosen engine, followed by the other free engines as backups.
+
+    A free engine can fail for reasons that have nothing to do with the request
+    — rate limiting, a blocked egress IP, a scraped token going stale. Trying the
+    next one beats failing a whole document. The AI engine is never used as an
+    implicit fallback: it costs money, so switching to it stays an explicit choice.
+    """
+    chosen = get_engine(primary)
+    chain = [chosen]
+    if chosen.kind == "free":
+        chain += [
+            engine
+            for engine in _engines.values()
+            if engine.kind == "free" and engine.name != chosen.name
+        ]
+    return chain
+
+
 def get_ai_client() -> AIClient:
     if _ai_client is None:
         raise TranslationError("AI 客户端尚未初始化")
