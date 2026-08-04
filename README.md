@@ -1,0 +1,163 @@
+# PDF Translator
+
+一个基于网页的 PDF 翻译阅读器，功能对标小绿鲸：导入英文 PDF，左侧原版排版、右侧中文译文段段对照，划词即查即译，生词入本长期复习，还能就这篇文档直接问 AI。
+
+前后端分离 + Docker 一键部署，任何有浏览器的操作系统都能用。
+
+---
+
+## 功能
+
+| 功能 | 说明 |
+| --- | --- |
+| **全文翻译** | 左边 pdf.js 渲染原版 PDF，右边按段落输出中文译文，段落一一对应 |
+| **中英对照高亮** | 鼠标滑过任意一侧，两侧对应段落同步高亮；点击则跳转并锁定 |
+| **划词翻译** | 选中单词或句子即弹出译文；单词额外给出音标、词性释义与例句 |
+| **单词本** | 一键收藏，自动记录所在句子、来源文档与页码；支持复习模式与熟悉度 |
+| **图书馆** | 导入即入库，长期保存，记住读到第几页，支持搜索、重命名、删除 |
+| **AI 小助手** | 生成结构化全文摘要；就文档提问，流式回答并附可点击的页码引用 |
+| **多引擎可插拔** | Google、必应、MyMemory 免费引擎 + 任意 OpenAI 兼容 AI 接口，随时切换 |
+
+界面亮暗双主题，窄屏自动上下堆叠。
+
+---
+
+## 快速开始
+
+### Docker（推荐）
+
+```bash
+git clone git@github.com:Crzax/pdftranslator.git
+cd pdftranslator
+cp .env.example .env      # 可选：填 AI 接口、代理、上传上限
+docker compose up -d --build
+```
+
+打开 <http://localhost:8080> 即可使用。免费翻译引擎无需任何配置。
+
+导入的 PDF 与数据库存放在 `pdf-data` 卷中，重建镜像不会丢数据。
+
+### 本地开发
+
+需要 Python 3.11+ 与 Node 22+。
+
+```bash
+# 后端（终端 1）
+cd src/backend
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+uvicorn app.main:app --reload --port 8000
+
+# 前端（终端 2）
+cd src/frontend
+npm install
+npm run dev
+```
+
+前端开发服务器在 <http://localhost:5173>，`/api` 自动代理到后端。
+API 文档见 <http://localhost:8000/docs>。
+
+---
+
+## 配置
+
+全部通过环境变量或 `.env` 配置，详见 [`.env.example`](.env.example)。常用项：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DATA_DIR` | `./data` | PDF 与 SQLite 数据库存放目录 |
+| `DEFAULT_ENGINE` | `google` | 默认引擎：`google` / `bing` / `mymemory` / `ai` |
+| `DEFAULT_TARGET_LANG` | `zh-CN` | 默认目标语言 |
+| `AI_BASE_URL` | — | OpenAI 兼容接口地址，如 `https://integrate.api.nvidia.com/v1` |
+| `AI_API_KEY` | — | 接口密钥；也可在应用内「设置」页填写 |
+| `AI_MODEL` | `gpt-4o-mini` | 使用的模型名 |
+| `HTTPS_PROXY` | — | 出网代理，国内访问 Google 时可能需要 |
+| `MAX_UPLOAD_MB` | `100` | 单文件上传上限 |
+
+**AI 接口兼容性**：任何暴露 `/chat/completions` 的服务都可以，包括 OpenAI、NVIDIA NIM、DeepSeek、Moonshot、SiliconFlow、以及本地的 Ollama / vLLM。填 `base_url` + `api_key` 即可启用 AI 翻译与小助手；不填则免费引擎照常工作，仅 AI 功能不可用。
+
+密钥只写不读——保存后接口永不回显，界面只显示「已配置」。
+
+---
+
+## 项目结构
+
+```
+.
+├── docker-compose.yml          # 一键起完整栈
+├── .env.example                # 配置模板
+├── docs/                       # 开发文档
+│   ├── architecture.md         # 架构与数据流
+│   ├── development.md          # 上手指南与代码规范
+│   ├── api.md                  # HTTP 接口说明
+│   ├── translation-engines.md  # 引擎机制与新增引擎方法
+│   └── deployment.md           # 部署与运维
+└── src/
+    ├── backend/                # FastAPI
+    │   ├── app/
+    │   │   ├── api/            # 路由层：documents / translate / vocabulary / assistant
+    │   │   ├── services/       # 业务层：library / translator / vocabulary / assistant / retrieval
+    │   │   ├── translation/    # 翻译引擎：base / free / ai / registry
+    │   │   ├── pdf/            # PDF 段落解析
+    │   │   ├── models.py       # ORM 模型
+    │   │   ├── schemas.py      # 请求响应模型
+    │   │   └── main.py         # 应用工厂
+    │   └── tests/              # 155 个测试
+    └── frontend/               # React + TypeScript + Vite
+        └── src/
+            ├── api/            # 类型化 API 客户端
+            ├── features/
+            │   ├── library/    # 图书馆
+            │   ├── reader/     # 阅读器：PDF 渲染、段落对齐、划词
+            │   ├── vocabulary/ # 单词本
+            │   ├── assistant/  # AI 助手
+            │   └── settings/   # 设置
+            └── styles/
+```
+
+新人建议按 [`docs/development.md`](docs/development.md) → [`docs/architecture.md`](docs/architecture.md) 的顺序阅读。
+
+---
+
+## 测试
+
+```bash
+# 后端：155 个测试
+cd src/backend && pytest -q && ruff check app tests
+
+# 前端：66 个测试
+cd src/frontend && npm test && npm run typecheck && npm run lint
+```
+
+所有对外网络调用在测试中均被 mock，因此无需密钥、无需联网即可全绿。
+
+CI 在每次 push 与 PR 上运行后端检查、前端检查、双镜像构建，以及用 `docker compose` 起完整栈的端到端冒烟测试（导入 → 解析 → 段落坐标 → 引擎列表 → 单词本 → 检索）。
+
+---
+
+## 技术选型
+
+**后端** FastAPI · SQLAlchemy 2 (async) · SQLite · PyMuPDF · httpx
+
+**前端** React 18 · TypeScript · Vite · pdf.js · React Router
+
+几个关键决策：
+
+- **段落级对照，而非重排 PDF**。中文比英文长，把译文塞回原坐标必然溢出错版；段落对照既保住原版排版，又天然支持双侧同步高亮。
+- **坐标归一化到 0..1**。缩放时覆盖层无需重新计算，也不必重新请求。
+- **BM25 而非向量检索**。单篇文档段落数不多，内存里算完即弃，省掉一个 embedding 服务和一套索引存储；中文按字与二元组切分，译文一并入索引，因此中文提问也能命中英文段落。
+- **翻译任务可续跑**。已译段落会跳过，中断后重新点击即从断点继续；公式与参考文献默认不翻译，省额度。
+
+---
+
+## 已知限制
+
+- **扫描版 PDF 无法翻译**。解析依赖 PDF 内嵌文字，纯图片扫描件提取不到文本，需要 OCR（暂未集成）。
+- **免费引擎不保证稳定**。Google 与必应用的是网页版接口，可能因限流临时失败；设置页的「重新检测」会显示各引擎实时可用性，失败时可切换引擎或配置代理。
+- **单用户设计**。无登录与数据隔离，适合个人部署；公网暴露请自行加反代鉴权。
+
+---
+
+## 许可
+
+MIT

@@ -1,0 +1,354 @@
+# HTTP 接口
+
+基址 `/api`。请求与响应均为 JSON（上传用 `multipart/form-data`，助手问答用 SSE）。
+交互式文档：服务启动后访问 `/docs`。
+
+错误统一为 `{"detail": "中文说明"}`。常见状态码：
+
+| 码 | 含义 |
+| --- | --- |
+| 400 | 请求不合法（非 PDF、超大小、文档未解析完成等） |
+| 404 | 资源不存在 |
+| 410 | 记录还在但源文件已丢失 |
+| 422 | 参数校验失败（FastAPI 生成） |
+| 502 | 外部服务失败（翻译引擎、词典、AI 接口） |
+
+---
+
+## 图书馆
+
+### `GET /api/documents`
+
+列出全部文档，按最近打开、其次创建时间倒序。
+
+| 参数 | 说明 |
+| --- | --- |
+| `q` | 可选，标题模糊搜索 |
+
+```json
+[
+  {
+    "id": 1,
+    "title": "Attention Is All You Need",
+    "filename": "attention.pdf",
+    "file_size": 2159043,
+    "page_count": 15,
+    "author": "Vaswani et al.",
+    "parse_status": "ready",
+    "parse_error": null,
+    "translate_status": "done",
+    "translated_blocks": 128,
+    "translate_error": null,
+    "translate_engine": "google",
+    "target_lang": "zh-CN",
+    "last_read_page": 3,
+    "last_opened_at": "2026-08-04T03:21:00Z",
+    "created_at": "2026-08-04T02:10:00Z"
+  }
+]
+```
+
+`parse_status`：`pending` / `parsing` / `ready` / `failed`
+`translate_status`：`none` / `queued` / `running` / `done` / `failed`
+
+### `POST /api/documents`
+
+导入 PDF。`multipart/form-data`，字段名 `file`。
+
+同一份文件（按 SHA-256）重复导入会复用已有记录，不会产生副本。
+
+响应 `201`，比列表多一个 `block_total`。此时 `parse_status` 通常是 `pending`——解析在后台进行，需轮询本文档直到 `ready` 或 `failed`。
+
+```bash
+curl -F "file=@paper.pdf" http://localhost:8080/api/documents
+```
+
+### `GET /api/documents/{id}`
+
+单个文档详情，含 `block_total`。轮询解析进度就用这个。
+
+### `PATCH /api/documents/{id}`
+
+```json
+{ "title": "新标题", "last_read_page": 5 }
+```
+
+两个字段都可选。传 `last_read_page` 会同时刷新 `last_opened_at`（图书馆的排序依据）。
+
+### `DELETE /api/documents/{id}`
+
+`204`。同时删除段落、译文、摘要与会话，以及磁盘上的 PDF。单词本条目会保留，其 `document_id` 置为 `null`。
+
+### `GET /api/documents/{id}/file`
+
+返回 PDF 原文件，`Content-Disposition: inline`，供 pdf.js 加载。源文件丢失时返回 `410`。
+
+### `POST /api/documents/{id}/reparse`
+
+重新解析。用于解析失败后重试，或解析逻辑改进后刷新旧文档。段落会被整体替换。
+
+---
+
+## 段落与翻译
+
+### `GET /api/documents/{id}/blocks`
+
+段落及其译文——左右对照的数据来源。
+
+| 参数 | 说明 |
+| --- | --- |
+| `page` | 可选，只取某页；省略返回全文 |
+| `engine` | 可选，取哪个引擎的译文；默认当前默认引擎 |
+| `target_lang` | 可选，取哪种目标语言的译文 |
+
+```json
+{
+  "document_id": 1,
+  "page": 0,
+  "blocks": [
+    {
+      "id": 12,
+      "page": 1,
+      "index": 3,
+      "text": "Recurrent neural networks have been firmly established...",
+      "kind": "paragraph",
+      "x0": 0.101, "y0": 0.142, "x1": 0.462, "y1": 0.238,
+      "translation": "循环神经网络已被牢固地确立为..."
+    }
+  ]
+}
+```
+
+- 坐标为页面宽高的 0..1 比例，可直接换算成任意缩放下的覆盖层位置。
+- `kind`：`heading` / `paragraph` / `caption` / `formula` / `reference`。
+- 未翻译的段落 `translation` 为 `null`，但**仍会出现在列表中**——前端靠它维持左右对位。
+- `formula` 与 `reference` 默认不翻译，因此其 `translation` 通常恒为 `null`。
+
+### `POST /api/documents/{id}/translate`
+
+启动（或继续）全文翻译，立即返回，翻译在后台进行。
+
+```json
+{ "engine": "google", "source_lang": "auto", "target_lang": "zh-CN", "force": false }
+```
+
+全部字段可选，缺省用默认配置。`force=true` 会重译已有译文的段落，否则只补缺失的——因此中断后再次调用即从断点继续。
+
+文档尚未解析完成时返回 `400`；引擎名未知返回 `400`。同一文档已有任务在跑时，本次调用不会重复启动。
+
+### `GET /api/documents/{id}/translate`
+
+任务状态，供轮询。
+
+```json
+{
+  "document_id": 1,
+  "status": "running",
+  "translated_blocks": 42,
+  "block_total": 128,
+  "engine": "google",
+  "target_lang": "zh-CN",
+  "error": null
+}
+```
+
+失败时 `status` 为 `failed`，`error` 是人话原因（如「必应翻译拒绝了访问令牌」）。
+
+### `DELETE /api/documents/{id}/translate`
+
+取消正在跑的任务，返回最新状态。已完成的部分保留，之后可继续。
+
+### `POST /api/translate`
+
+划词翻译——任意文本片段。
+
+```json
+{ "text": "attention mechanism", "engine": "google", "target_lang": "zh-CN" }
+```
+
+```json
+{
+  "source_text": "attention mechanism",
+  "translated_text": "注意力机制",
+  "engine": "google",
+  "source_lang": "auto",
+  "target_lang": "zh-CN",
+  "cached": false
+}
+```
+
+结果按 (文本, 引擎, 源语言, 目标语言) 内容寻址缓存，重复请求 `cached=true` 且不产生网络调用。空白文本返回 `422`，引擎失败返回 `502`。
+
+---
+
+## 引擎与设置
+
+### `GET /api/engines`
+
+列出引擎并**实时探测可用性**（会真的发一次探测请求，故有几百毫秒开销）。
+
+```json
+[
+  { "name": "google",   "label": "Google 翻译（免费）",       "kind": "free", "available": true,  "detail": "" },
+  { "name": "bing",     "label": "必应翻译（免费）",           "kind": "free", "available": true,  "detail": "" },
+  { "name": "mymemory", "label": "MyMemory（免费备用）",       "kind": "free", "available": true,  "detail": "" },
+  { "name": "ai",       "label": "AI 翻译（OpenAI 兼容接口）", "kind": "ai",   "available": false, "detail": "未配置 base_url 或 api_key" }
+]
+```
+
+### `GET /api/settings` · `PUT /api/settings`
+
+```json
+{
+  "default_engine": "google",
+  "default_target_lang": "zh-CN",
+  "ai_base_url": "https://integrate.api.nvidia.com/v1",
+  "ai_model": "minimaxai/minimax-m3",
+  "ai_key_set": true,
+  "proxy": null
+}
+```
+
+`PUT` 接受上述字段的任意子集，外加只写的 `ai_api_key`。**密钥永不回显**，只通过 `ai_key_set` 反映是否已配置。改动落盘到 `DATA_DIR/runtime.json`，立即生效、无需重启。
+
+---
+
+## 查词与单词本
+
+### `GET /api/vocabulary/lookup`
+
+| 参数 | 说明 |
+| --- | --- |
+| `word` | 必填，单词或短语 |
+| `context` | 可选，所在句子，供 AI 释义参考 |
+| `engine` / `target_lang` | 可选 |
+
+```json
+{
+  "word": "attention",
+  "phonetic": "/əˈtɛn.ʃən/",
+  "translation": "注意力",
+  "definitions": [
+    { "pos": "noun", "meaning": "Mental focus.", "examples": ["Please direct your attention to..."] }
+  ],
+  "source": "dictionaryapi",
+  "saved": false
+}
+```
+
+`source` 表明释义来源：`dictionaryapi`、`dictionaryapi (词根)`（如查 `modeling` 命中 `model`）、`ai`、或 `translate`（词典与 AI 都没结果，只有机器翻译）。
+`saved` 表示该词是否已在单词本中。
+
+短语会跳过词典直接翻译。中文释义始终由翻译引擎提供，因此无 AI key 时查词依然可用。
+
+### `GET /api/vocabulary`
+
+| 参数 | 说明 |
+| --- | --- |
+| `q` | 单词模糊搜索 |
+| `document_id` | 只看某文档收集的词 |
+| `max_familiarity` | 复习模式：只取熟悉度不高于该值的词（0–5） |
+
+### `POST /api/vocabulary`
+
+```json
+{
+  "word": "attention",
+  "translation": "注意力",
+  "phonetic": "/əˈtɛnʃən/",
+  "definitions": [{ "pos": "noun", "meaning": "专注", "examples": ["He paid attention."] }],
+  "context": "Attention mechanisms have become integral.",
+  "document_id": 1,
+  "page": 3
+}
+```
+
+除 `word` 外均可选。重复保存同一个词不会报错也不会产生副本，而是**增量补全**已有条目（已有的值不会被空值覆盖）。`document_id` 不存在时返回 `400`。
+
+### `PATCH /api/vocabulary/{id}`
+
+```json
+{ "translation": "...", "note": "...", "familiarity": 3, "mark_reviewed": true }
+```
+
+`mark_reviewed=true` 会自增 `review_count` 并刷新 `last_reviewed_at`；若同时没传 `familiarity`，熟悉度自动 +1（上限 5）。
+
+### `DELETE /api/vocabulary/{id}`
+
+`204`。
+
+---
+
+## AI 助手
+
+以下路径前缀均为 `/api/documents/{id}/assistant`。
+
+### `GET .../summary`
+
+| 参数 | 说明 |
+| --- | --- |
+| `force` | `true` 时重新生成并覆盖缓存 |
+| `cached_only` | `true` 时只读缓存、**绝不调用模型**；无缓存返回空字符串 |
+
+```json
+{ "document_id": 1, "summary": "# 研究问题\n...", "model": "minimaxai/minimax-m3", "cached": true }
+```
+
+摘要一次生成、长期缓存，并作为后续所有提问的固定上下文。前端打开面板时用 `cached_only=true`，所以展示已有摘要不花 token。
+
+未配置 AI 时：普通调用返回 `502`，`cached_only` 调用返回 `200` 空摘要。
+
+### `POST .../ask`
+
+提问，**SSE 流式响应**（`text/event-stream`）。
+
+```json
+{ "question": "这篇文章的核心贡献是什么？", "top_k": 6 }
+```
+
+事件依次为：
+
+```
+data: {"type":"citations","citations":[{"block_id":12,"page":1,"snippet":"..."}]}
+data: {"type":"delta","text":"本文提出了"}
+data: {"type":"delta","text":" Transformer 架构。"}
+data: {"type":"done","content":"本文提出了 Transformer 架构。","citations":[...]}
+data: [DONE]
+```
+
+失败时下发 `{"type":"error","message":"..."}`（例如未配置 AI、鉴权失败、限流），随后仍以 `[DONE]` 结束。**注意：这类错误在流内下发，HTTP 状态码依然是 200**，客户端需要处理 `error` 事件。
+
+`citations` 先于正文送出，便于立即显示来源。回答会带上最近 6 轮对话，因此追问能正确指代。
+
+```bash
+curl -N -X POST http://localhost:8080/api/documents/1/assistant/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"核心方法是什么？"}'
+```
+
+### `GET .../history` · `DELETE .../history`
+
+获取或清空该文档的会话记录。每条含 `id` / `role` / `content` / `citations` / `created_at`。
+
+### `GET .../search`
+
+文档内关键词检索（BM25），**不需要 AI key**。
+
+| 参数 | 说明 |
+| --- | --- |
+| `q` | 必填，查询词 |
+| `top_k` | 可选，默认 8 |
+
+```json
+[{ "block_id": 12, "page": 1, "score": 3.4712, "snippet": "Attention mechanisms have become..." }]
+```
+
+中文查询也能命中英文段落（译文一并入索引）。无匹配时返回空数组。
+
+---
+
+## 其他
+
+### `GET /api/health`
+
+`{"status": "ok"}`。用于容器健康检查与负载均衡探活。

@@ -1,0 +1,171 @@
+# 开发指南
+
+面向第一次接触这个仓库的人。读完能跑起来、找到代码、并按既有风格改动。
+
+## 环境准备
+
+需要 Python 3.11+、Node 22+。Docker 可选（只用来验证部署）。
+
+```bash
+git clone git@github.com:Crzax/pdftranslator.git
+cd pdftranslator
+cp .env.example .env
+```
+
+### 后端
+
+```bash
+cd src/backend
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+uvicorn app.main:app --reload --port 8000
+```
+
+- 健康检查 <http://localhost:8000/api/health>
+- 交互式 API 文档 <http://localhost:8000/docs>
+
+首次启动会在 `DATA_DIR`（默认 `./data`）下建库和上传目录。删掉这个目录就是彻底重置。
+
+### 前端
+
+```bash
+cd src/frontend
+npm install
+npm run dev
+```
+
+打开 <http://localhost:5173>。`/api` 由 Vite 代理到 8000 端口，改后端地址用 `VITE_API_TARGET=http://host:port npm run dev`。
+
+### 不配 AI 也能开发
+
+免费翻译引擎无需任何密钥。只有 AI 翻译、全文摘要、AI 问答需要在「设置」页填 `base_url` + `api_key` + 模型名。任何 OpenAI 兼容接口都行（OpenAI、NVIDIA NIM、DeepSeek、Moonshot、SiliconFlow、本地 Ollama / vLLM）。
+
+## 常用命令
+
+```bash
+# 后端
+pytest -q                        # 全部测试
+pytest tests/test_pdf_parser.py -v
+pytest -k "translate and cache"  # 按名字筛
+ruff check app tests             # 检查
+ruff check app tests --fix       # 自动修
+ruff format app tests            # 格式化
+
+# 前端
+npm test                         # vitest 单次
+npm run test:watch               # 监听
+npm run typecheck                # tsc --noEmit
+npm run lint                     # eslint，零告警门槛
+npm run build                    # 生产构建
+
+# Docker
+docker compose up -d --build
+docker compose logs -f backend
+docker compose down              # 加 -v 连数据卷一起删
+```
+
+## 代码地图
+
+改某个功能时该看哪里：
+
+| 想改什么 | 去哪 |
+| --- | --- |
+| 段落切分、栏序、分类不准 | `backend/app/pdf/parser.py` |
+| 加一个翻译引擎 | `backend/app/translation/`，见 [translation-engines.md](translation-engines.md) |
+| 翻译任务编排、进度、续跑 | `backend/app/services/translator.py` |
+| 导入、去重、图书馆列表 | `backend/app/services/library.py` |
+| 查词、词根回退、单词本 | `backend/app/services/vocabulary.py` |
+| 摘要、问答、上下文组装 | `backend/app/services/assistant.py` |
+| 检索排序 | `backend/app/services/retrieval.py` |
+| 接口形状、状态码 | `backend/app/api/`、`backend/app/schemas.py` |
+| 数据库表结构 | `backend/app/models.py` |
+| PDF 渲染、覆盖层 | `frontend/src/features/reader/PdfPage.tsx` |
+| 段落对位、坐标、选区逻辑 | `frontend/src/features/reader/alignment.ts` |
+| 同步高亮状态 | `frontend/src/features/reader/ReaderPage.tsx` |
+| 右侧译文样式与占位 | `frontend/src/features/reader/TranslationPane.tsx` |
+| 划词弹窗 | `frontend/src/features/reader/SelectionPopover.tsx` |
+| 助手面板与流式渲染 | `frontend/src/features/assistant/AssistantPanel.tsx` |
+| 接口调用、SSE 解析 | `frontend/src/api/client.ts` |
+| 配色、布局、主题 | `frontend/src/styles/app.css` |
+
+## 代码风格
+
+### 通用
+
+- **注释解释「为什么」，不解释「是什么」**。`# 自增计数器` 是噪音；`# 阅读顺序可能把右栏正文排在参考文献之后，单靠开关会误标` 才值得写。
+- 不留死代码、不留调试输出、不留「以后可能有用」的分支。
+- 命名照抄周围的既有风格。
+
+### Python
+
+- 行宽 100，ruff 管格式（`E,F,I,UP,B,C4,SIM`）。
+- 全量类型注解。`from __future__ import annotations` 打头。
+- 业务错误用领域异常（`LibraryError` / `TranslationError` / `VocabularyError` / `AssistantError`），在 `api/` 层转成 `HTTPException`。服务层不碰 HTTP。
+- 错误信息面向用户，用中文，说清楚发生了什么以及能怎么办。
+
+### TypeScript / React
+
+- `strict` 全开，另开 `noUncheckedIndexedAccess`；不用 `any`。
+- `import type` 导入类型（eslint 会强制）。
+- 函数组件 + hooks。副作用一律清理：`AbortController`、`clearInterval`、取消渲染任务。
+- 能抽成纯函数的逻辑就抽出去（如 `alignment.ts`），这样测试不用碰 DOM。
+
+## 测试要求
+
+**改动必须带测试。** 当前 155（后端）+ 66（前端）。
+
+关于该测什么：
+
+- 测行为与契约，不测实现细节。「引擎返回列表与输入等长」是契约；「内部用了几次 gather」不是。
+- 边界比正常路径值钱：越界坐标、反向框、空输入、加密 PDF、限流、令牌过期、跨分片的 SSE 帧。
+- **一切外部网络必须 mock**。后端用 `respx`，前端 stub `fetch`。CI 不该需要密钥或外网。
+- 测试名说清意图。`test_prose_reordered_after_references_is_not_a_citation` 比 `test_classify_3` 有用得多。
+
+后端的 `api` fixture 会为每个测试重建独立数据目录与应用实例，测试之间不会互相污染。
+
+真实联通性（Google、必应、NVIDIA 接口等）靠人工验证与 CI 的 compose 冒烟测试覆盖，不进单元测试。
+
+## 数据库变更
+
+目前没有引入迁移工具：表由 `Base.metadata.create_all` 在启动时创建。
+
+- **加可空列**：改 `models.py` 即可，老库能继续用。
+- **改列类型、加非空列、改约束**：老库不会自动升级。开发期最简单是删掉 `DATA_DIR` 重来；如果需要保住数据，就手写一次性迁移脚本。
+- 如果以后模式变动频繁，值得引入 Alembic。
+
+## 提交与 CI
+
+- 提交信息用 `feat(scope): 描述` / `fix(scope): 描述`，正文说清为什么这么改。
+- 一个提交做一件事，且提交时测试必须是绿的。
+- CI 会跑：后端 ruff + pytest、前端 tsc + eslint + vitest + build、两个镜像构建、以及 `docker compose` 起完整栈的端到端冒烟（导入 → 解析 → 段落坐标 → 引擎列表 → 单词本 → 检索）。
+- 本地跑一遍再推，比等 CI 快：
+
+```bash
+(cd src/backend && ruff check app tests && pytest -q) && \
+(cd src/frontend && npm run typecheck && npm run lint && npm test && npm run build)
+```
+
+## 调试提示
+
+**PDF 段落切错了**：直接调解析器，不用起服务。
+
+```python
+from app.pdf.parser import parse_pdf
+doc = parse_pdf("某文件.pdf")
+for b in doc.blocks:
+    print(f"[{b.kind:9s}] p{b.page} #{b.index} y={b.y0:.3f} {b.text[:70]}")
+```
+
+**翻译没出来**：先看 `GET /api/documents/{id}/translate` 的 `error` 字段，再看 `GET /api/engines` 的 `available` 与 `detail`。免费引擎限流时那里会直接写原因。
+
+**AI 相关报错**：错误信息已区分鉴权失败（401）、限流（429）与其他，直接看提示即可。
+
+**前端对不齐或不高亮**：段落框带 `data-testid="block-box-{id}"`、译文行带 `data-block-id`，在浏览器里对一下 id 是否一致，`data-state` 是否变化。
+
+**看容器里的情况**：
+
+```bash
+docker compose logs -f backend
+docker compose exec backend ls -la /data/uploads
+```
