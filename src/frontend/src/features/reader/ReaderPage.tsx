@@ -20,6 +20,8 @@ import { TranslationPane } from './TranslationPane'
 import { useTextSelection } from './useTextSelection'
 
 const JOB_POLL_MS = 1200
+// How often the reading position is written back.
+const PROGRESS_SAVE_MS = 3000
 const ZOOM_STEPS = [0.75, 1, 1.25, 1.5, 2]
 type SidePanel = 'translation' | 'assistant'
 
@@ -41,6 +43,11 @@ export function ReaderPage() {
   const [loading, setLoading] = useState(true)
 
   const pdfPaneRef = useRef<HTMLDivElement>(null)
+  // Guards the one-shot scroll restore, and tracks the page currently in view.
+  const restoredRef = useRef(false)
+  const visiblePageRef = useRef<number | null>(null)
+  const savedPageRef = useRef<number | null>(null)
+  const [restoredPage, setRestoredPage] = useState<number | null>(null)
   const [selection, clearSelection] = useTextSelection(pdfPaneRef)
 
   const pages = useMemo(() => groupByPage(blocks), [blocks])
@@ -149,17 +156,84 @@ export function ReaderPage() {
     }
   }, [])
 
-  // Remember reading position so the library can offer "continue reading".
+  // Jump to wherever reading stopped last time. The position was already being
+  // saved, but nothing restored it, so every visit started from page one.
+  //
+  // Runs once per document, after the pages exist in the DOM — a page only
+  // mounts once the PDF has loaded, so this waits for `pdf` rather than firing
+  // alongside the initial fetch.
+  useEffect(() => {
+    if (!pdf || !document || restoredRef.current) return
+    const page = document.last_read_page
+    if (page <= 1) {
+      restoredRef.current = true
+      return
+    }
+
+    // A frame or two after mount the target page has a real height to scroll to.
+    const timer = window.setTimeout(() => {
+      const target = window.document.querySelector(`[data-testid="pdf-page-${page}"]`)
+      if (target) {
+        target.scrollIntoView({ block: 'start' })
+        setRestoredPage(page)
+      }
+      restoredRef.current = true
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [document, pdf])
+
+  // Record the current position so the next visit can resume from it.
+  //
+  // Polled rather than reactive: the page in view is tracked in a ref (updating
+  // state on every scroll frame would re-render the whole reader), and a ref
+  // change cannot trigger an effect. Flushing on an interval also coalesces a
+  // long scroll into a single request.
   useEffect(() => {
     if (!document) return
-    const page = activeBlockId
-      ? blocks.find((b) => b.id === activeBlockId)?.page ?? document.last_read_page
-      : document.last_read_page
-    const timer = window.setTimeout(() => {
+
+    function flush() {
+      const page = visiblePageRef.current
+      // Never save before the restore has run, or opening a document would
+      // immediately overwrite the saved position with page 1.
+      if (!page || !restoredRef.current || page === savedPageRef.current) return
+      savedPageRef.current = page
       void api.updateDocument(documentId, { last_read_page: page }).catch(() => {})
-    }, 1000)
-    return () => window.clearTimeout(timer)
-  }, [activeBlockId, blocks, document, documentId])
+    }
+
+    const timer = window.setInterval(flush, PROGRESS_SAVE_MS)
+    // Leaving the reader is the moment progress matters most.
+    window.addEventListener('beforeunload', flush)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('beforeunload', flush)
+      flush()
+    }
+  }, [document, documentId])
+
+  /** Track which page sits in the middle of the viewport — that is what gets saved.
+   *
+   * Wired as an `onScroll` prop rather than an effect + addEventListener: the
+   * pane is unmounted during loading and `setPdf` lands in an earlier render
+   * than `setLoading(false)`, so an effect keyed on `pdf` would run against a
+   * null ref and silently never attach.
+   */
+  const handlePaneScroll = useCallback(() => {
+    const pane = pdfPaneRef.current
+    if (!pane) return
+
+    const bounds = pane.getBoundingClientRect()
+    const middle = bounds.top + bounds.height / 2
+    let closest: { page: number; distance: number } | null = null
+
+    for (const element of pane.querySelectorAll('[data-testid^="pdf-page-"]')) {
+      const page = Number(element.getAttribute('data-testid')?.replace('pdf-page-', ''))
+      if (!Number.isFinite(page)) continue
+      const rect = element.getBoundingClientRect()
+      const distance = Math.abs(rect.top + rect.height / 2 - middle)
+      if (!closest || distance < closest.distance) closest = { page, distance }
+    }
+    if (closest) visiblePageRef.current = closest.page
+  }, [])
 
   async function startTranslation(force = false) {
     setError(null)
@@ -312,8 +386,26 @@ export function ReaderPage() {
         </p>
       )}
 
+      {restoredPage !== null && (
+        <p className="reader__banner reader__banner--info" role="status">
+          已回到上次阅读的第 {restoredPage} 页
+          <button
+            type="button"
+            onClick={() => {
+              pdfPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+              setRestoredPage(null)
+            }}
+          >
+            回到开头
+          </button>
+          <button type="button" onClick={() => setRestoredPage(null)}>
+            知道了
+          </button>
+        </p>
+      )}
+
       <div className="reader__body">
-        <div className="reader__pdf" ref={pdfPaneRef}>
+        <div className="reader__pdf" ref={pdfPaneRef} onScroll={handlePaneScroll}>
           {pdf ? (
             Array.from({ length: pdf.numPages }, (_, index) => index + 1).map((pageNumber) => (
               <PdfPage

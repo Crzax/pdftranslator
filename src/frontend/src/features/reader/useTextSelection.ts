@@ -2,8 +2,12 @@
  * Tracks the user's text selection inside a container.
  *
  * Reports the selected string plus its on-screen position, so the selection
- * popover can be anchored to it. Debounced, because selection events fire on
- * every mouse move during a drag.
+ * popover can be anchored to it.
+ *
+ * Crucially, a drag is only committed once the pointer is released. Reacting to
+ * `selectionchange` directly (even debounced) captures whatever was highlighted
+ * mid-drag, so the popover would look up a truncated fragment rather than the
+ * words the user actually finished selecting.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -14,7 +18,8 @@ export interface TextSelection {
   rect: { top: number; bottom: number; left: number; right: number }
 }
 
-const DEBOUNCE_MS = 120
+// Grace period after release: the browser settles the selection asynchronously.
+const SETTLE_MS = 60
 const MAX_SELECTION_CHARS = 5000
 
 export function useTextSelection(
@@ -22,6 +27,8 @@ export function useTextSelection(
 ): [TextSelection | null, () => void] {
   const [selection, setSelection] = useState<TextSelection | null>(null)
   const timer = useRef<number>()
+  // True between pointerdown and pointerup, i.e. while a drag is in progress.
+  const dragging = useRef(false)
 
   const clear = useCallback(() => {
     setSelection(null)
@@ -29,42 +36,63 @@ export function useTextSelection(
   }, [])
 
   useEffect(() => {
-    function handleSelectionChange() {
-      window.clearTimeout(timer.current)
-      timer.current = window.setTimeout(() => {
-        const active = window.getSelection()
-        const text = active?.toString().trim() ?? ''
+    /** Read the current selection and publish it, if it is usable. */
+    function commit() {
+      const active = window.getSelection()
+      const text = active?.toString().replace(/\s+/g, ' ').trim() ?? ''
 
-        if (!active || active.rangeCount === 0 || !text) {
-          setSelection(null)
-          return
-        }
-        // Ignore selections made outside the reader (e.g. in the sidebar).
-        const container = containerRef.current
-        if (container && !container.contains(active.anchorNode)) {
-          return
-        }
-        if (text.length > MAX_SELECTION_CHARS) {
-          setSelection(null)
-          return
-        }
+      if (!active || active.rangeCount === 0 || !text || text.length > MAX_SELECTION_CHARS) {
+        setSelection(null)
+        return
+      }
+      // Ignore selections made outside the reader (e.g. in the sidebar).
+      const container = containerRef.current
+      if (container && !container.contains(active.anchorNode)) return
 
-        const rect = active.getRangeAt(0).getBoundingClientRect()
-        setSelection({
-          text,
-          rect: {
-            top: rect.top,
-            bottom: rect.bottom,
-            left: rect.left,
-            right: rect.right,
-          },
-        })
-      }, DEBOUNCE_MS)
+      const rect = active.getRangeAt(0).getBoundingClientRect()
+      // A collapsed rect means the range is not laid out yet; ignore it rather
+      // than anchoring the popover to the top-left corner.
+      if (!rect.width && !rect.height) return
+
+      setSelection({
+        text,
+        rect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
+      })
     }
 
-    document.addEventListener('selectionchange', handleSelectionChange)
+    function onPointerDown(event: PointerEvent) {
+      const container = containerRef.current
+      if (container && !container.contains(event.target as Node)) return
+      dragging.current = true
+      // Starting a new drag invalidates the previous result immediately, so the
+      // popover does not linger with a stale word while the user re-selects.
+      setSelection(null)
+    }
+
+    function onPointerUp() {
+      if (!dragging.current) return
+      dragging.current = false
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(commit, SETTLE_MS)
+    }
+
+    function onSelectionChange() {
+      // Double-click, triple-click and keyboard selection produce no drag, so
+      // they are committed here. Drags are ignored until pointerup.
+      if (dragging.current) return
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(commit, SETTLE_MS)
+    }
+
+    document.addEventListener('pointerdown', onPointerDown)
+    // Listening on window catches a release outside the container too, which
+    // would otherwise leave `dragging` stuck on and freeze all updates.
+    window.addEventListener('pointerup', onPointerUp)
+    document.addEventListener('selectionchange', onSelectionChange)
     return () => {
-      document.removeEventListener('selectionchange', handleSelectionChange)
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointerup', onPointerUp)
+      document.removeEventListener('selectionchange', onSelectionChange)
       window.clearTimeout(timer.current)
     }
   }, [containerRef])

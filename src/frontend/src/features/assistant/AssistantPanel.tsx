@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import * as api from '@/api/client'
 import type { ChatMessage, Citation } from '@/api/types'
+import { Markdown } from './Markdown'
 
 interface AssistantPanelProps {
   documentId: number
@@ -135,7 +136,7 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
           </div>
         </header>
         {summary ? (
-          <div className="assistant__summary-body">{summary}</div>
+          <Markdown className="assistant__summary-body">{summary}</Markdown>
         ) : (
           <p className="muted small">摘要会作为后续提问的上下文，建议先生成一次。</p>
         )}
@@ -231,7 +232,11 @@ function Message({
 }) {
   return (
     <div className={`assistant__message assistant__message--${role}`}>
-      <div className="assistant__message-body">{content}</div>
+      {role === 'assistant' ? (
+        <Markdown className="assistant__message-body assistant__message-body--md">{content}</Markdown>
+      ) : (
+        <div className="assistant__message-body">{content}</div>
+      )}
       {role === 'assistant' && citations.length > 0 && (
         <div className="assistant__citations">
           {citations.map((citation) => (

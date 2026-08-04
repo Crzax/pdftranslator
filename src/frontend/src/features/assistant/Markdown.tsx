@@ -1,0 +1,240 @@
+/**
+ * Minimal Markdown renderer for assistant output.
+ *
+ * Hand-written rather than pulling in a library: models emit a narrow, stable
+ * subset (headings, bold/italic/code, lists, blockquotes, fences, rules), and
+ * building React elements directly means no `dangerouslySetInnerHTML` and thus
+ * no HTML-injection surface for text that comes back from a remote model.
+ */
+
+import type { ReactNode } from 'react'
+
+interface MarkdownProps {
+  children: string
+  className?: string
+}
+
+export function Markdown({ children, className }: MarkdownProps) {
+  return <div className={className}>{renderBlocks(children)}</div>
+}
+
+// --- block level ------------------------------------------------------------
+
+const HEADING = /^(#{1,6})\s+(.*)$/
+const UNORDERED = /^\s*[-*+•]\s+(.*)$/
+const ORDERED = /^\s*(\d{1,3})[.)]\s+(.*)$/
+const QUOTE = /^\s*>\s?(.*)$/
+const RULE = /^\s*(?:---+|\*\*\*+|___+)\s*$/
+const FENCE = /^\s*```(\w*)\s*$/
+const TABLE_DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
+
+/** Leading-whitespace width, with a tab counted as two columns. */
+const indentOf = (line: string): number => (/^(\s*)/.exec(line)?.[1] ?? '').replace(/\t/g, '  ').length
+
+function renderBlocks(source: string): ReactNode[] {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
+  const out: ReactNode[] = []
+  let index = 0
+  let key = 0
+
+  while (index < lines.length) {
+    const line = lines[index] ?? ''
+
+    // Fenced code: consumed verbatim, so nothing inside is treated as markup.
+    const fence = FENCE.exec(line)
+    if (fence) {
+      const body: string[] = []
+      index += 1
+      while (index < lines.length && !FENCE.test(lines[index] ?? '')) {
+        body.push(lines[index] ?? '')
+        index += 1
+      }
+      index += 1 // closing fence
+      out.push(
+        <pre key={key++} className="md-pre">
+          <code>{body.join('\n')}</code>
+        </pre>,
+      )
+      continue
+    }
+
+    if (!line.trim()) {
+      index += 1
+      continue
+    }
+
+    if (RULE.test(line)) {
+      out.push(<hr key={key++} className="md-hr" />)
+      index += 1
+      continue
+    }
+
+    const heading = HEADING.exec(line)
+    if (heading) {
+      const level = Math.min(heading[1]?.length ?? 1, 6)
+      const Tag = `h${level}` as 'h1'
+      out.push(
+        <Tag key={key++} className={`md-h md-h${level}`}>
+          {renderInline(heading[2] ?? '')}
+        </Tag>,
+      )
+      index += 1
+      continue
+    }
+
+    if (QUOTE.test(line)) {
+      const body: string[] = []
+      while (index < lines.length) {
+        const quote = QUOTE.exec(lines[index] ?? '')
+        if (!quote) break
+        body.push(quote[1] ?? '')
+        index += 1
+      }
+      out.push(
+        <blockquote key={key++} className="md-quote">
+          {renderInline(body.join(' '))}
+        </blockquote>,
+      )
+      continue
+    }
+
+    if (UNORDERED.test(line) || ORDERED.test(line)) {
+      const ordered = !UNORDERED.test(line)
+      // Each item keeps its own nested children, so an indented "-" under a
+      // numbered item renders as a real sub-list rather than inline text.
+      const items: { text: string; children: string[] }[] = []
+      const start = ORDERED.exec(line)
+      // Honour the author's starting number, so a list that begins at 3 does.
+      const startNumber = ordered ? Number(start?.[1] ?? 1) : 1
+
+      while (index < lines.length) {
+        const current = lines[index] ?? ''
+        const match = ordered ? ORDERED.exec(current) : UNORDERED.exec(current)
+
+        if (match && indentOf(current) === 0) {
+          items.push({ text: (ordered ? match[2] : match[1]) ?? '', children: [] })
+          index += 1
+          continue
+        }
+        if (items.length) {
+          // An indented bullet is a child of the current item.
+          if (indentOf(current) > 0 && (UNORDERED.test(current) || ORDERED.test(current))) {
+            items[items.length - 1]!.children.push(current.trim().replace(/^[-*+•]\s*/, ''))
+            index += 1
+            continue
+          }
+          // A plain indented line wraps the current item's own text.
+          if (/^\s{2,}\S/.test(current)) {
+            items[items.length - 1]!.text += ` ${current.trim()}`
+            index += 1
+            continue
+          }
+          // A single blank line inside a list is spacing, not a terminator —
+          // models routinely separate items this way, and treating it as the end
+          // restarted the numbering at 1 for every item.
+          if (!current.trim()) {
+            const next = lines[index + 1] ?? ''
+            const continues = ordered ? ORDERED.test(next) : UNORDERED.test(next)
+            if (continues) {
+              index += 1
+              continue
+            }
+          }
+        }
+        break
+      }
+
+      const ListTag = ordered ? 'ol' : 'ul'
+      out.push(
+        <ListTag
+          key={key++}
+          className="md-list"
+          {...(ordered && startNumber > 1 ? { start: startNumber } : {})}
+        >
+          {items.map((item, i) => (
+            <li key={i}>
+              {renderInline(item.text)}
+              {item.children.length > 0 && (
+                <ul className="md-list md-list--nested">
+                  {item.children.map((child, j) => (
+                    <li key={j}>{renderInline(child)}</li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ListTag>,
+      )
+      continue
+    }
+
+    // Paragraph: consume until a blank line or the start of another construct.
+    const paragraph: string[] = []
+    while (index < lines.length) {
+      const current = lines[index] ?? ''
+      if (
+        !current.trim() ||
+        HEADING.test(current) ||
+        UNORDERED.test(current) ||
+        ORDERED.test(current) ||
+        QUOTE.test(current) ||
+        RULE.test(current) ||
+        FENCE.test(current)
+      ) {
+        break
+      }
+      // Table divider rows carry no content; drop them instead of printing
+      // "|---|---|" in the middle of a paragraph.
+      if (!TABLE_DIVIDER.test(current)) paragraph.push(current.trim())
+      index += 1
+    }
+    if (paragraph.length) {
+      out.push(
+        <p key={key++} className="md-p">
+          {renderInline(paragraph.join(' '))}
+        </p>,
+      )
+    }
+  }
+
+  return out
+}
+
+// --- inline level -----------------------------------------------------------
+
+// Order matters: code first so its contents are never re-parsed, then the
+// longer bold markers before the single-character italic ones.
+const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(\[[^\]]+\]\([^)]+\))/g
+
+function renderInline(text: string): ReactNode[] {
+  const out: ReactNode[] = []
+  let cursor = 0
+  let key = 0
+
+  for (const match of text.matchAll(INLINE)) {
+    const start = match.index ?? 0
+    if (start > cursor) out.push(text.slice(cursor, start))
+    const token = match[0]
+
+    if (token.startsWith('`')) {
+      out.push(
+        <code key={key++} className="md-code">
+          {token.slice(1, -1)}
+        </code>,
+      )
+    } else if (token.startsWith('**') || token.startsWith('__')) {
+      out.push(<strong key={key++}>{token.slice(2, -2)}</strong>)
+    } else if (token.startsWith('*')) {
+      out.push(<em key={key++}>{token.slice(1, -1)}</em>)
+    } else {
+      // Links are rendered as plain text: assistant answers are grounded in the
+      // document, so any URL a model invents is not worth making clickable.
+      const label = token.slice(1, token.indexOf(']'))
+      out.push(label)
+    }
+    cursor = start + token.length
+  }
+
+  if (cursor < text.length) out.push(text.slice(cursor))
+  return out
+}
