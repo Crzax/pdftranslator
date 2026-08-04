@@ -85,6 +85,7 @@ API 文档见 <http://localhost:8000/docs>。
 ```
 .
 ├── docker-compose.yml          # 一键起完整栈
+├── scripts/smoke_test.py       # 端到端冒烟测试（零依赖）
 ├── .env.example                # 配置模板
 ├── docs/                       # 开发文档
 │   ├── architecture.md         # 架构与数据流
@@ -130,6 +131,13 @@ cd src/frontend && npm test && npm run typecheck && npm run lint
 ```
 
 所有对外网络调用在测试中均被 mock，因此无需密钥、无需联网即可全绿。
+
+端到端冒烟测试（对着已启动的服务跑，纯标准库、零依赖）：
+
+```bash
+docker compose up -d --build
+python3 scripts/smoke_test.py --base-url http://localhost:8080
+```
 
 CI 在每次 push 与 PR 上运行后端检查、前端检查、双镜像构建，以及用 `docker compose` 起完整栈的端到端冒烟测试（导入 → 解析 → 段落坐标 → 引擎列表 → 单词本 → 检索）。
 
