@@ -170,6 +170,26 @@ export function ReaderPage() {
     }
   }
 
+  /** Translate one paragraph, patching just that row rather than refetching all. */
+  const translateOneBlock = useCallback(
+    async (blockId: number) => {
+      setError(null)
+      try {
+        const updated = await api.translateBlock(documentId, blockId, {
+          engine: engine || undefined,
+        })
+        setBlocks((current) =>
+          current.map((block) =>
+            block.id === blockId ? { ...block, translation: updated.translation } : block,
+          ),
+        )
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : '翻译本段失败')
+      }
+    },
+    [documentId, engine],
+  )
+
   async function changeEngine(next: string) {
     setEngine(next)
     await refreshBlocks(next)
@@ -322,6 +342,7 @@ export function ReaderPage() {
               translating={Boolean(isTranslating)}
               onHoverBlock={setHoveredBlockId}
               onSelectBlock={jumpToBlock}
+              onTranslateBlock={translateOneBlock}
             />
           ) : (
             <AssistantPanel documentId={documentId} onJumpToBlock={(blockId) => jumpToBlock(blockId)} />
@@ -335,6 +356,7 @@ export function ReaderPage() {
           documentId={documentId}
           context={selectionContext.context}
           page={selectionContext.page}
+          engine={engine || undefined}
           onClose={clearSelection}
         />
       )}

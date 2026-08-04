@@ -165,8 +165,19 @@ export const updateSettings = (patch: Partial<AppSettings> & { ai_api_key?: stri
 
 // --- vocabulary ------------------------------------------------------------
 
-export const lookupWord = (word: string, context = '') =>
-  request<Lookup>(`/vocabulary/lookup${query({ word, context })}`)
+export const lookupWord = (word: string, context = '', engine?: string) =>
+  request<Lookup>(`/vocabulary/lookup${query({ word, context, engine })}`)
+
+/** Translate one paragraph on demand, instead of the whole document. */
+export const translateBlock = (
+  documentId: number,
+  blockId: number,
+  options: { engine?: string; target_lang?: string; force?: boolean } = {},
+) =>
+  request<Block>(`/documents/${documentId}/blocks/${blockId}/translate`, {
+    method: 'POST',
+    body: JSON.stringify(options),
+  })
 
 export const listVocabulary = (
   options: { q?: string; documentId?: number; maxFamiliarity?: number } = {},

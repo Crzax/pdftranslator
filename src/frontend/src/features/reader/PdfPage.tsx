@@ -1,21 +1,24 @@
 /**
- * One rendered PDF page: canvas, selectable text layer, and block overlay.
+ * One rendered PDF page: canvas, paragraph highlights, and a selectable text layer.
  *
  * Three stacked layers, bottom to top:
  *   1. `<canvas>`  — the rasterised page.
- *   2. text layer  — pdf.js's invisible positioned spans, so the browser's own
- *                    selection works and users can highlight words.
- *   3. overlay     — one absolutely-positioned box per paragraph, driving
- *                    hover/active highlighting in sync with the right pane.
+ *   2. overlay     — one box per paragraph, painting hover/active highlights in
+ *                    sync with the right pane. Purely decorative and fully
+ *                    click-through.
+ *   3. text layer  — pdf.js's invisible positioned spans. Topmost so the
+ *                    browser's native text selection always wins, which is what
+ *                    makes look-up-a-word work.
  *
- * The overlay sits above the text layer but is pointer-transparent except for
- * hover tracking, so selecting text still works.
+ * The overlay used to sit on top and capture pointer events on each box; that
+ * made selecting text nearly impossible, so hover and clicks are now resolved
+ * from the text layer's pointer position via `blockAtPoint`.
  */
 
 import { useEffect, useRef, useState } from 'react'
 
 import type { Block } from '@/api/types'
-import { toOverlay } from './alignment'
+import { blockAtPoint, toOverlay } from './alignment'
 import type { PDFDocumentProxy } from './pdfjs'
 import { pdfjs } from './pdfjs'
 
@@ -104,6 +107,29 @@ export function PdfPage({
     }
   }, [pdf, pageNumber, scale])
 
+  /** Map a pointer position onto a paragraph, in normalised page coordinates. */
+  const blockAt = (event: React.MouseEvent<HTMLDivElement>): Block | null => {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    if (!bounds.width || !bounds.height) return null
+    return blockAtPoint(
+      blocks,
+      (event.clientX - bounds.left) / bounds.width,
+      (event.clientY - bounds.top) / bounds.height,
+    )
+  }
+
+  const handlePointerMove = (event: React.MouseEvent<HTMLDivElement>) => {
+    onHoverBlock(blockAt(event)?.id ?? null)
+  }
+
+  const handleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    // A click that ends a text selection is the user picking words, not a
+    // paragraph — leave the popover alone in that case.
+    if (window.getSelection()?.toString().trim()) return
+    const block = blockAt(event)
+    if (block) onSelectBlock(block.id)
+  }
+
   return (
     <div className="pdf-page" data-testid={`pdf-page-${pageNumber}`}>
       <div
@@ -111,8 +137,11 @@ export function PdfPage({
         style={{ width: size.width || undefined, height: size.height || undefined }}
       >
         <canvas ref={canvasRef} className="pdf-page__canvas" />
-        <div ref={textLayerRef} className="pdf-page__text-layer textLayer" />
-        <div className="pdf-page__overlay" onMouseLeave={() => onHoverBlock(null)}>
+        {/* The overlay sits UNDER the text layer so it only paints highlights;
+            text selection belongs to the layer above it. Hover is tracked from
+            the text layer's pointer position instead of on the boxes, because
+            boxes that swallowed pointer events made selecting words impossible. */}
+        <div className="pdf-page__overlay">
           {blocks.map((block) => {
             const { style } = toOverlay(block)
             const state =
@@ -122,21 +151,23 @@ export function PdfPage({
                   ? 'hovered'
                   : 'idle'
             return (
-              <button
-                type="button"
+              <div
                 key={block.id}
                 className={`block-box block-box--${state} block-box--${block.kind}`}
                 style={style}
                 data-testid={`block-box-${block.id}`}
                 data-state={state}
-                aria-label={`第 ${block.page} 页第 ${block.index + 1} 段`}
-                onMouseEnter={() => onHoverBlock(block.id)}
-                onFocus={() => onHoverBlock(block.id)}
-                onClick={() => onSelectBlock(block.id)}
               />
             )
           })}
         </div>
+        <div
+          ref={textLayerRef}
+          className="pdf-page__text-layer textLayer"
+          onMouseMove={handlePointerMove}
+          onMouseLeave={() => onHoverBlock(null)}
+          onClick={handleClick}
+        />
       </div>
       <div className="pdf-page__label">第 {pageNumber} 页</div>
       {error && <p className="pdf-page__error">{error}</p>}

@@ -324,7 +324,7 @@ blockquote {
   overflow: hidden;
   line-height: 1;
   opacity: 1;
-  z-index: 2;
+  z-index: 3;
 }
 .pdf-page__text-layer :is(span, br) {
   position: absolute;
@@ -336,8 +336,10 @@ blockquote {
 .pdf-page__text-layer ::selection { background: rgba(37, 99, 235, 0.35); }
 .pdf-page__text-layer span[role='presentation'] { color: transparent; }
 
-/* Block overlay sits on top but stays click-through except on the boxes. */
-.pdf-page__overlay { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+/* Highlight layer, painted between the canvas and the selectable text layer.
+   Fully click-through: hover and clicks are resolved from the text layer's
+   pointer position, so nothing competes with text selection. */
+.pdf-page__overlay { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 
 /* These overlays are <button> elements, so the global `button:hover` rule would
    paint them with the opaque surface colour — near-black in dark mode, hiding
@@ -352,8 +354,6 @@ blockquote {
   border-radius: 3px;
   background: transparent;
   box-shadow: none;
-  cursor: pointer;
-  pointer-events: auto;
   transition: background 0.12s, border-color 0.12s;
 }
 /* Same translucent yellow as the translation pane, so both sides read as one
@@ -368,8 +368,6 @@ blockquote {
   background: var(--highlight-strong);
   border-color: var(--accent);
 }
-.block-box--formula, .block-box--reference { cursor: default; }
-.block-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* --- translation pane ----------------------------------------------------- */
 
@@ -401,6 +399,18 @@ blockquote {
 }
 .translation-block__target { margin: 0; font-size: 14px; }
 .translation-block__pending, .translation-block__skipped { margin: 0; font-size: 13px; color: var(--text-muted); font-style: italic; }
+.translation-block__actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.translation-block__translate {
+  padding: 3px 12px;
+  font-size: 12px;
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.translation-block__translate:hover:not(:disabled) {
+  background: var(--accent-soft);
+  filter: brightness(1.1);
+}
 .translation-block--heading .translation-block__target { font-weight: 700; font-size: 15px; }
 
 /* --- selection popover ---------------------------------------------------- */

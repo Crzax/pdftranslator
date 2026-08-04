@@ -122,6 +122,64 @@ async def _translate_with_fallback(
     raise first_error or TranslationError("没有可用的翻译引擎")
 
 
+async def translate_single_block(
+    session: AsyncSession,
+    block: Block,
+    engine: str | None = None,
+    source_lang: str | None = None,
+    target_lang: str | None = None,
+    force: bool = False,
+) -> tuple[str, str]:
+    """Translate one paragraph on demand, returning (text, engine).
+
+    Lets the reader translate just the paragraph being read instead of paying for
+    a whole document. Results share the same table as full-document jobs, so a
+    later full run treats them as already done.
+    """
+    engine_name, source_lang, target_lang = resolve_options(engine, source_lang, target_lang)
+
+    if not force:
+        existing = await session.scalar(
+            select(BlockTranslation.text).where(
+                BlockTranslation.block_id == block.id,
+                BlockTranslation.engine == engine_name,
+                BlockTranslation.target_lang == target_lang,
+            )
+        )
+        if existing:
+            return existing, engine_name
+
+    if not _should_translate(block):
+        raise TranslationError("该段落无需翻译（公式或参考文献）")
+
+    results, _ = await _translate_with_fallback(
+        engine_name, [block.text], source_lang, target_lang
+    )
+    translated = results[0].strip()
+    if not translated:
+        raise TranslationError("翻译引擎返回了空结果")
+
+    await session.execute(
+        sqlite_insert(BlockTranslation)
+        .values(
+            block_id=block.id,
+            engine=engine_name,
+            target_lang=target_lang,
+            text=translated,
+        )
+        .on_conflict_do_update(
+            index_elements=[
+                BlockTranslation.block_id,
+                BlockTranslation.engine,
+                BlockTranslation.target_lang,
+            ],
+            set_={"text": translated},
+        )
+    )
+    await session.commit()
+    return translated, engine_name
+
+
 # --- document translation --------------------------------------------------
 
 

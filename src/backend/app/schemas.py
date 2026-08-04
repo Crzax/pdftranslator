@@ -70,6 +70,15 @@ class TranslateDocumentIn(BaseModel):
     force: bool = False
 
 
+class TranslateBlockIn(BaseModel):
+    """Translate one paragraph on demand."""
+
+    engine: str | None = None
+    source_lang: str | None = None
+    target_lang: str | None = None
+    force: bool = False
+
+
 class TranslateJobOut(BaseModel):
     document_id: int
     status: str

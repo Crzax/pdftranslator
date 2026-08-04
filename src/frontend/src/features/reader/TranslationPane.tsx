@@ -6,7 +6,7 @@
  * the visual correspondence users rely on.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { Block } from '@/api/types'
 import { isTranslatable } from './alignment'
@@ -19,6 +19,8 @@ interface TranslationPaneProps {
   translating: boolean
   onHoverBlock: (blockId: number | null) => void
   onSelectBlock: (blockId: number) => void
+  /** Translate just this paragraph — cheaper than a whole document. */
+  onTranslateBlock: (blockId: number) => Promise<void>
 }
 
 const KIND_LABELS: Record<string, string> = {
@@ -35,8 +37,25 @@ export function TranslationPane({
   translating,
   onHoverBlock,
   onSelectBlock,
+  onTranslateBlock,
 }: TranslationPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  // Which paragraphs have a request in flight, so each row can show its own
+  // spinner instead of a single global one.
+  const [pending, setPending] = useState<ReadonlySet<number>>(new Set())
+
+  async function translateOne(blockId: number) {
+    setPending((current) => new Set(current).add(blockId))
+    try {
+      await onTranslateBlock(blockId)
+    } finally {
+      setPending((current) => {
+        const next = new Set(current)
+        next.delete(blockId)
+        return next
+      })
+    }
+  }
 
   // Scroll the active paragraph into view when the selection came from the left.
   useEffect(() => {
@@ -80,7 +99,12 @@ export function TranslationPane({
               )}
             </header>
             <p className="translation-block__source">{block.text}</p>
-            <TranslationBody block={block} translating={translating} />
+            <TranslationBody
+              block={block}
+              translating={translating}
+              pending={pending.has(block.id)}
+              onTranslate={() => void translateOne(block.id)}
+            />
           </article>
         )
       })}
@@ -88,16 +112,43 @@ export function TranslationPane({
   )
 }
 
-function TranslationBody({ block, translating }: { block: Block; translating: boolean }) {
+function TranslationBody({
+  block,
+  translating,
+  pending,
+  onTranslate,
+}: {
+  block: Block
+  translating: boolean
+  pending: boolean
+  onTranslate: () => void
+}) {
   if (block.translation?.trim()) {
     return <p className="translation-block__target">{block.translation}</p>
   }
   if (!isTranslatable(block)) {
     return <p className="translation-block__skipped">（公式与参考文献不翻译）</p>
   }
+  if (pending) {
+    return <p className="translation-block__pending">翻译中…</p>
+  }
   return (
-    <p className="translation-block__pending">
-      {translating ? '翻译中…' : '尚未翻译，点击上方「翻译全文」开始'}
-    </p>
+    <div className="translation-block__actions">
+      <button
+        type="button"
+        className="translation-block__translate"
+        data-testid={`translate-block-${block.id}`}
+        onClick={(event) => {
+          // Without this the row's own onClick would also fire and scroll away.
+          event.stopPropagation()
+          onTranslate()
+        }}
+      >
+        翻译本段
+      </button>
+      <span className="muted small">
+        {translating ? '全文翻译进行中…' : '或点击上方「翻译全文」'}
+      </span>
+    </div>
   )
 }

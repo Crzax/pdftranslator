@@ -11,12 +11,14 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.models import Block
 from app.schemas import (
     BlockOut,
     DocumentDetailOut,
     DocumentSummaryOut,
     DocumentUpdateIn,
     PageBlocksOut,
+    TranslateBlockIn,
     TranslateDocumentIn,
     TranslateJobOut,
 )
@@ -147,6 +149,37 @@ async def get_blocks(
         for block, text in pairs
     ]
     return PageBlocksOut(document_id=document_id, page=page or 0, blocks=blocks)
+
+
+@router.post("/{document_id}/blocks/{block_id}/translate", response_model=BlockOut)
+async def translate_block(
+    document_id: int,
+    block_id: int,
+    payload: TranslateBlockIn,
+    session: AsyncSession = Depends(get_session),
+):
+    """Translate a single paragraph, so reading one section costs one request."""
+    await _load(session, document_id)
+    block = await session.get(Block, block_id)
+    if block is None or block.document_id != document_id:
+        raise HTTPException(status_code=404, detail="段落不存在")
+
+    try:
+        translated, _ = await translator.translate_single_block(
+            session,
+            block,
+            engine=payload.engine,
+            source_lang=payload.source_lang,
+            target_lang=payload.target_lang,
+            force=payload.force,
+        )
+    except TranslationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return BlockOut(
+        **BlockOut.model_validate(block).model_dump(exclude={"translation"}),
+        translation=translated,
+    )
 
 
 @router.post("/{document_id}/translate", response_model=TranslateJobOut)

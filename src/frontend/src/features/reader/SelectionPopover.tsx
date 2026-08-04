@@ -20,6 +20,8 @@ interface SelectionPopoverProps {
   /** Sentence the selection sits in, stored as vocabulary context. */
   context: string
   page: number
+  /** Engine picked in the reader toolbar, so selections match the full text. */
+  engine?: string
   onClose: () => void
   onSaved?: (word: string) => void
 }
@@ -33,6 +35,7 @@ export function SelectionPopover({
   documentId,
   context,
   page,
+  engine,
   onClose,
   onSaved,
 }: SelectionPopoverProps) {
@@ -56,13 +59,13 @@ export function SelectionPopover({
     async function run() {
       try {
         if (isWord) {
-          const result = await api.lookupWord(selection.text, context)
+          const result = await api.lookupWord(selection.text, context, engine)
           if (!cancelled) {
             setLookup(result)
             setSaved(result.saved)
           }
         } else {
-          const result = await api.translateText({ text: selection.text })
+          const result = await api.translateText({ text: selection.text, engine })
           if (!cancelled) setTranslation(result)
         }
       } catch (cause) {
@@ -76,7 +79,7 @@ export function SelectionPopover({
     return () => {
       cancelled = true
     }
-  }, [selection.text, context, isWord])
+  }, [selection.text, context, engine, isWord])
 
   // Dismiss on Escape or a click elsewhere, the usual popover contract.
   useEffect(() => {

@@ -404,3 +404,99 @@ async def test_document_fallback_stores_under_the_requested_engine(
     translated = [b for b in blocks if b["translation"]]
     assert translated, "回退产生的译文应可在所选引擎下读取"
     assert all(b["translation"] == "备用译文" for b in translated)
+
+
+# --- single-paragraph translation ------------------------------------------
+
+
+@respx.mock
+async def test_translate_one_block_only(api: httpx.AsyncClient, pdf_bytes: bytes):
+    """Reading one section should not require paying for the whole document."""
+    route = respx.get(GOOGLE_URL).mock(side_effect=_google_echo())
+    document = await _ready_document(api, pdf_bytes)
+
+    blocks = (await api.get(f"/api/documents/{document['id']}/blocks")).json()["blocks"]
+    target = next(b for b in blocks if b["kind"] == "paragraph")
+
+    response = await api.post(
+        f"/api/documents/{document['id']}/blocks/{target['id']}/translate", json={}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == target["id"]
+    assert body["translation"] == f"【译】{target['text']}"
+    assert route.call_count == 1  # exactly one paragraph went to the engine
+
+    # Only that paragraph gained a translation.
+    after = (await api.get(f"/api/documents/{document['id']}/blocks")).json()["blocks"]
+    translated = [b for b in after if b["translation"]]
+    assert [b["id"] for b in translated] == [target["id"]]
+
+
+@respx.mock
+async def test_translate_block_reuses_an_existing_translation(
+    api: httpx.AsyncClient, pdf_bytes: bytes
+):
+    route = respx.get(GOOGLE_URL).mock(side_effect=_google_echo())
+    document = await _ready_document(api, pdf_bytes)
+    blocks = (await api.get(f"/api/documents/{document['id']}/blocks")).json()["blocks"]
+    target = next(b for b in blocks if b["kind"] == "paragraph")
+    url = f"/api/documents/{document['id']}/blocks/{target['id']}/translate"
+
+    await api.post(url, json={})
+    await api.post(url, json={})
+    assert route.call_count == 1  # second call served from the stored translation
+
+    forced = await api.post(url, json={"force": True})
+    assert forced.status_code == 200
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_block_translation_counts_towards_the_full_job(
+    api: httpx.AsyncClient, pdf_bytes: bytes
+):
+    """Per-paragraph and whole-document translation share one store."""
+    route = respx.get(GOOGLE_URL).mock(side_effect=_google_echo())
+    document = await _ready_document(api, pdf_bytes)
+    blocks = (await api.get(f"/api/documents/{document['id']}/blocks")).json()["blocks"]
+    target = next(b for b in blocks if b["kind"] == "paragraph")
+
+    await api.post(f"/api/documents/{document['id']}/blocks/{target['id']}/translate", json={})
+    calls_after_single = route.call_count
+
+    await api.post(f"/api/documents/{document['id']}/translate", json={})
+    job = await _wait_job(api, document["id"])
+    assert job["status"] == "done"
+
+    # The already-translated paragraph was skipped by the full run.
+    translatable = [b for b in blocks if b["kind"] in ("paragraph", "heading", "caption")]
+    assert route.call_count == calls_after_single + len(translatable) - 1
+
+
+async def test_translate_block_rejects_a_foreign_block(api: httpx.AsyncClient, pdf_bytes: bytes):
+    """A block id from another document must not be translatable through this one."""
+    first = await _ready_document(api, pdf_bytes)
+    blocks = (await api.get(f"/api/documents/{first['id']}/blocks")).json()["blocks"]
+
+    response = await api.post(f"/api/documents/999/blocks/{blocks[0]['id']}/translate", json={})
+    assert response.status_code == 404
+
+    missing = await api.post(f"/api/documents/{first['id']}/blocks/999999/translate", json={})
+    assert missing.status_code == 404
+
+
+@respx.mock
+async def test_translate_block_refuses_untranslatable_kinds(
+    api: httpx.AsyncClient, two_column_pdf: bytes
+):
+    respx.get(GOOGLE_URL).mock(side_effect=_google_echo())
+    document = await _ready_document(api, two_column_pdf.read_bytes())
+    blocks = (await api.get(f"/api/documents/{document['id']}/blocks")).json()["blocks"]
+    reference = next(b for b in blocks if b["kind"] == "reference")
+
+    response = await api.post(
+        f"/api/documents/{document['id']}/blocks/{reference['id']}/translate", json={}
+    )
+    assert response.status_code == 502
+    assert "无需翻译" in response.json()["detail"]

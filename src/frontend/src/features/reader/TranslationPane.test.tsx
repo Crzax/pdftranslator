@@ -22,6 +22,7 @@ function block(overrides: Partial<Block> = {}): Block {
 }
 
 const noop = () => {}
+const noopAsync = async () => {}
 
 describe('TranslationPane', () => {
   it('renders each paragraph with its source and translation side by side', () => {
@@ -33,6 +34,7 @@ describe('TranslationPane', () => {
         translating={false}
         onHoverBlock={noop}
         onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
       />,
     )
     const article = screen.getByTestId('translation-block-1')
@@ -50,11 +52,12 @@ describe('TranslationPane', () => {
         translating={false}
         onHoverBlock={noop}
         onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
       />,
     )
     expect(screen.getByTestId('translation-block-1')).toBeInTheDocument()
     const untranslated = screen.getByTestId('translation-block-2')
-    expect(within(untranslated).getByText(/尚未翻译/)).toBeInTheDocument()
+    expect(within(untranslated).getByTestId('translate-block-2')).toBeInTheDocument()
   })
 
   it('shows a translating hint while a job is running', () => {
@@ -66,9 +69,66 @@ describe('TranslationPane', () => {
         translating
         onHoverBlock={noop}
         onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
       />,
     )
+    expect(screen.getByText('全文翻译进行中…')).toBeInTheDocument()
+  })
+
+  it('offers a per-paragraph translate button on untranslated rows', async () => {
+    const onTranslateBlock = vi.fn().mockResolvedValue(undefined)
+    render(
+      <TranslationPane
+        blocks={[block({ id: 5, translation: null })]}
+        activeBlockId={null}
+        hoveredBlockId={null}
+        translating={false}
+        onHoverBlock={noop}
+        onSelectBlock={noop}
+        onTranslateBlock={onTranslateBlock}
+      />,
+    )
+    await userEvent.click(screen.getByTestId('translate-block-5'))
+    expect(onTranslateBlock).toHaveBeenCalledWith(5)
+  })
+
+  it('does not scroll the pane when the translate button is clicked', async () => {
+    // The button sits inside the row, whose click handler jumps the PDF pane.
+    const onSelectBlock = vi.fn()
+    render(
+      <TranslationPane
+        blocks={[block({ id: 6, translation: null })]}
+        activeBlockId={null}
+        hoveredBlockId={null}
+        translating={false}
+        onHoverBlock={noop}
+        onSelectBlock={onSelectBlock}
+        onTranslateBlock={async () => {}}
+      />,
+    )
+    await userEvent.click(screen.getByTestId('translate-block-6'))
+    expect(onSelectBlock).not.toHaveBeenCalled()
+  })
+
+  it('shows a per-row spinner while that paragraph translates', async () => {
+    let release: () => void = () => {}
+    const onTranslateBlock = vi.fn(
+      () => new Promise<void>((resolve) => { release = resolve }),
+    )
+    render(
+      <TranslationPane
+        blocks={[block({ id: 7, translation: null })]}
+        activeBlockId={null}
+        hoveredBlockId={null}
+        translating={false}
+        onHoverBlock={noop}
+        onSelectBlock={noop}
+        onTranslateBlock={onTranslateBlock}
+      />,
+    )
+    await userEvent.click(screen.getByTestId('translate-block-7'))
     expect(screen.getByText('翻译中…')).toBeInTheDocument()
+    release()
   })
 
   it('explains why formulas and references have no translation', () => {
@@ -83,6 +143,7 @@ describe('TranslationPane', () => {
         translating={false}
         onHoverBlock={noop}
         onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
       />,
     )
     expect(screen.getAllByText('（公式与参考文献不翻译）')).toHaveLength(2)
@@ -97,6 +158,7 @@ describe('TranslationPane', () => {
         translating={false}
         onHoverBlock={noop}
         onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
       />,
     )
     expect(screen.getByTestId('translation-block-1')).toHaveAttribute('data-state', 'idle')
@@ -112,6 +174,7 @@ describe('TranslationPane', () => {
         translating={false}
         onHoverBlock={noop}
         onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
       />,
     )
     expect(screen.getByTestId('translation-block-1')).toHaveAttribute('data-state', 'active')
@@ -127,6 +190,7 @@ describe('TranslationPane', () => {
         translating={false}
         onHoverBlock={onHoverBlock}
         onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
       />,
     )
     await userEvent.hover(screen.getByTestId('translation-block-7'))
@@ -143,6 +207,7 @@ describe('TranslationPane', () => {
         translating={false}
         onHoverBlock={noop}
         onSelectBlock={onSelectBlock}
+        onTranslateBlock={noopAsync}
       />,
     )
     await userEvent.click(screen.getByTestId('translation-block-9'))
@@ -159,6 +224,7 @@ describe('TranslationPane', () => {
         translating={false}
         onHoverBlock={onHoverBlock}
         onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
       />,
     )
     await userEvent.unhover(screen.getByTestId('translation-pane'))
@@ -174,6 +240,7 @@ describe('TranslationPane', () => {
         translating={false}
         onHoverBlock={noop}
         onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
       />,
     )
     expect(screen.getByText(/暂无段落内容/)).toBeInTheDocument()
@@ -188,6 +255,7 @@ describe('TranslationPane', () => {
         translating={false}
         onHoverBlock={noop}
         onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
       />,
     )
     expect(screen.getByText('标题')).toBeInTheDocument()
