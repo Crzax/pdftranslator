@@ -6,10 +6,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { OutlinePanel } from './OutlinePanel'
 import type { PDFDocumentProxy } from './pdfjs'
 
-function fakePdf(outline: unknown[] | null, pages: Record<string, number> = {}): PDFDocumentProxy {
+function fakePdf(
+  outline: unknown[] | null,
+  pages: Record<string, number> = {},
+  destinations: Record<string, unknown[]> = {},
+): PDFDocumentProxy {
   return {
     getOutline: () => Promise.resolve(outline as never),
-    getPageIndex: vi.fn(async (ref: { toString(): string }) => pages[ref.toString()] ?? 0),
+    getPageIndex: vi.fn(async (ref: { toString(): string }) => {
+      const key = ref?.toString() ?? ''
+      return key in pages ? pages[key] : -1
+    }),
+    getDestination: vi.fn(async (name: string) => destinations[name] ?? null),
   } as unknown as PDFDocumentProxy
 }
 
@@ -40,8 +48,53 @@ describe('OutlinePanel', () => {
     expect(await screen.findByText('p.3')).toBeInTheDocument()
   })
 
+  it('resolves bare string named destinations through getDestination', async () => {
+    const refKey = 'page-ref-2'
+    const pages: Record<string, number> = { [refKey]: 1 }
+    const destinations = { chapter1: [{ toString: () => refKey }] }
+    render(
+      <OutlinePanel
+        pdf={fakePdf([raw({ dest: ['chapter1'] })], pages, destinations)}
+        onJump={vi.fn()}
+      />,
+    )
+    expect(await screen.findByText('p.2')).toBeInTheDocument()
+  })
+
+  it('resolves dests that are just a string', async () => {
+    const refKey = 'page-ref-7'
+    const pages: Record<string, number> = { [refKey]: 6 }
+    const destinations = { anchor: [{ toString: () => refKey }] }
+    render(
+      <OutlinePanel
+        pdf={fakePdf([raw({ dest: 'anchor' as never })], pages, destinations)}
+        onJump={vi.fn()}
+      />,
+    )
+    expect(await screen.findByText('p.7')).toBeInTheDocument()
+  })
+
+  it('disables the button when dest cannot be resolved', async () => {
+    render(
+      <OutlinePanel
+        pdf={fakePdf([raw({ dest: [{ badRef: true }] })])}
+        onJump={vi.fn()}
+      />,
+    )
+    const button = await screen.findByRole('button')
+    expect(button).toBeDisabled()
+  })
+
   it('falls back to "no bookmarks" when the PDF has none', async () => {
     render(<OutlinePanel pdf={fakePdf(null)} onJump={vi.fn()} />)
     expect(await screen.findByText('该 PDF 没有书签')).toBeInTheDocument()
+  })
+
+  it('calls onJump with the resolved page when a bookmark is clicked', async () => {
+    const onJump = vi.fn()
+    render(<OutlinePanel pdf={fakePdf([raw()])} onJump={onJump} />)
+    const button = await screen.findByRole('button')
+    button.click()
+    expect(onJump).toHaveBeenCalledWith(5)
   })
 })

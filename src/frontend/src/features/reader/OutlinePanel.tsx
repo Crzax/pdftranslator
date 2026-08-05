@@ -23,29 +23,79 @@ interface Props {
   onJump: (page: number) => void
 }
 
-/** Resolve a raw outline entry into the shape we render. `dest` may be a
- * `[pageRef, ...]` array (page reference) or an object with `pageNumber`. */
+/** Resolve a raw outline entry into the shape we render.
+ *
+ * `dest` has several shapes depending on the PDF:
+ *  - `[pageRef, ...]` — pageRef is `{num, gen}` (indirect reference). Resolve
+ *    via `getPageIndex`.
+ *  - `[name, ...]` — named destination, where `name` is a string. Need to look
+ *    the name up in `getDestination()` first to get the real pageRef.
+ *  - `"name"` — bare named destination.
+ *  - `{pageNumber: N}` — already-resolved object (rare, but seen in the wild).
+ */
 async function resolvePage(pdf: PDFDocumentProxy, raw: unknown): Promise<number | null> {
   if (!raw) return null
-  if (Array.isArray(raw) && raw.length > 0) {
-    const target = raw[0] as { pageNumber?: number } | { num?: number; gen?: number } | object
-    if (typeof target === 'object' && target && 'pageNumber' in target) {
-      return (target as { pageNumber?: number }).pageNumber ?? null
+
+  // Bare named destination string.
+  if (typeof raw === 'string') {
+    return resolveNamed(pdf, raw)
+  }
+
+  // Explicit pageNumber (rare but simple).
+  if (typeof raw === 'object' && raw !== null && 'pageNumber' in raw) {
+    const page = (raw as { pageNumber?: number }).pageNumber
+    return typeof page === 'number' ? page : null
+  }
+
+  if (!Array.isArray(raw) || raw.length === 0) return null
+  const first = raw[0]
+
+  // `[name, ...]` — named destination inside an array.
+  if (typeof first === 'string') {
+    return resolveNamed(pdf, first)
+  }
+
+  // `[pageRef, ...]` — pageRef is an object like {num, gen}.
+  if (typeof first === 'object' && first !== null) {
+    if ('pageNumber' in first) {
+      const page = (first as { pageNumber?: number }).pageNumber
+      return typeof page === 'number' ? page : null
     }
-    // Named destination: resolve via pdf.js getPageIndex.
     try {
-      // pdf.js types this loosely; cast through unknown so the cast survives a
-      // future tightening of the public types.
-      const index = await pdf.getPageIndex(target as unknown as Parameters<typeof pdf.getPageIndex>[0])
+      const index = await pdf.getPageIndex(
+        first as unknown as Parameters<typeof pdf.getPageIndex>[0],
+      )
       return index >= 0 ? index + 1 : null
     } catch {
       return null
     }
   }
-  if (typeof raw === 'object' && raw !== null && 'pageNumber' in raw) {
-    return (raw as { pageNumber?: number }).pageNumber ?? null
-  }
   return null
+}
+
+/** Resolve a named destination through the catalog's `/Dests` dictionary. */
+async function resolveNamed(pdf: PDFDocumentProxy, name: string): Promise<number | null> {
+  try {
+    // pdf.js exposes getDestination(name) which returns the dest array.
+    const dest = await (pdf as unknown as {
+      getDestination?: (id: string) => Promise<unknown[] | null>
+    }).getDestination?.(name)
+    if (!dest || !Array.isArray(dest) || dest.length === 0) return null
+    const first = dest[0]
+    if (typeof first === 'object' && first !== null) {
+      if ('pageNumber' in first) {
+        const page = (first as { pageNumber?: number }).pageNumber
+        return typeof page === 'number' ? page : null
+      }
+      const index = await pdf.getPageIndex(
+        first as unknown as Parameters<typeof pdf.getPageIndex>[0],
+      )
+      return index >= 0 ? index + 1 : null
+    }
+    return null
+  } catch {
+    return null
+  }
 }
 
 async function toItem(

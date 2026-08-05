@@ -1,4 +1,4 @@
-/** Reader toolbar: button alignment, three-cluster layout, drawer toggles. */
+/** Reader toolbar: three-cluster layout, drawer toggles, translation button. */
 
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
@@ -26,11 +26,12 @@ function renderToolbar(overrides: Partial<Parameters<typeof ReaderToolbar>[0]> =
       progress={{ done: 0, total: 256 }}
       onStartTranslation={NOOP}
       onCancelTranslation={NOOP}
-      showTranslation
+      outlineActive={false}
+      translationActive
+      assistantActive={false}
+      onToggleOutline={NOOP}
       onToggleTranslation={NOOP}
-      drawer="outline"
-      drawerOpen={false}
-      onToggleDrawer={NOOP}
+      onToggleAssistant={NOOP}
       pageJump={{ current: 1, total: 16 }}
       scale={1}
       onJump={NOOP}
@@ -41,30 +42,45 @@ function renderToolbar(overrides: Partial<Parameters<typeof ReaderToolbar>[0]> =
 }
 
 describe('ReaderToolbar', () => {
-  it('renders the three clusters with the engine picker and translation button in the centre', () => {
+  it('puts the 书签 toggle on the left cluster (with 返回 / 标题)', () => {
     renderToolbar()
-    const center = screen.getByText('Google 翻译（免费）').closest('.reader__toolbar-cluster--center')
-    expect(center).not.toBeNull()
-    expect(center!.textContent).toContain('翻译全文')
-    expect(center!.textContent).toContain('引擎')
+    const left = screen.getByText('← 图书馆').closest('.reader__toolbar-cluster--left')
+    expect(left).not.toBeNull()
+    const bookmark = screen.getByRole('button', { name: '书签' })
+    expect(left!.contains(bookmark)).toBe(true)
   })
 
-  it('puts the drawer toggles on the right in the order: 对照译文 / AI 助手 / 书签', () => {
+  it('puts page jump and zoom on the center cluster', () => {
     renderToolbar()
-    const right = screen.getByText('AI 助手').closest('.reader__toolbar-cluster--right')
+    const center = document.querySelector('.reader__toolbar-cluster--center')
+    expect(center).not.toBeNull()
+    // Page jump input and zoom +/- buttons live in the center.
+    expect(center!.querySelector('.reader__page-jump')).not.toBeNull()
+    expect(center!.querySelector('.reader__zoom')).not.toBeNull()
+  })
+
+  it('puts the engine picker + 翻译全文 + 对照译文 + AI 助手 on the right cluster', () => {
+    renderToolbar()
+    const right = screen.getByText('Google 翻译（免费）').closest('.reader__toolbar-cluster--right')
     expect(right).not.toBeNull()
-    const labels = ['对照译文', 'AI 助手', '书签']
-    labels.forEach((label, index) => {
-      const buttons = [...right!.querySelectorAll('button')]
-      expect(buttons[index]).toHaveTextContent(label)
-    })
+    expect(right!.textContent).toContain('翻译全文')
+    expect(right!.querySelector('[data-testid="translate-progress"]')).not.toBeNull()
+    expect(right!.textContent).toContain('对照译文')
+    expect(right!.textContent).toContain('AI 助手')
+    expect(right!.textContent).not.toContain('书签')
+  })
+
+  it('renders drawer-toggle buttons as pressed/unpressed based on the active props', () => {
+    renderToolbar({ outlineActive: true, translationActive: true, assistantActive: false })
+    expect(screen.getByRole('button', { name: '书签' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '对照译文' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'AI 助手' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('disables 翻译全文 while a translation job is running', () => {
     const job = { status: 'running' } as unknown as TranslateJob
     renderToolbar({ isTranslating: true, job })
-    const button = screen.getByRole('button', { name: '翻译中…' })
-    expect(button).toBeDisabled()
+    expect(screen.getByRole('button', { name: '翻译中…' })).toBeDisabled()
   })
 
   it('shows 重新翻译 when the last job finished', () => {
@@ -73,18 +89,16 @@ describe('ReaderToolbar', () => {
     expect(screen.getByRole('button', { name: '重新翻译' })).toBeInTheDocument()
   })
 
-  it('highlights the active drawer toggle', () => {
-    renderToolbar({ drawer: 'assistant', drawerOpen: true })
-    const aiButton = screen.getByRole('button', { name: 'AI 助手' })
-    expect(aiButton).toHaveClass('active')
-  })
-
-  it('emits drawer-toggle events with the correct panel id', () => {
-    const onToggleDrawer = vi.fn()
-    renderToolbar({ onToggleDrawer })
+  it('emits the correct toggle events', () => {
+    const onToggleOutline = vi.fn()
+    const onToggleTranslation = vi.fn()
+    const onToggleAssistant = vi.fn()
+    renderToolbar({ onToggleOutline, onToggleTranslation, onToggleAssistant })
     screen.getByRole('button', { name: '书签' }).click()
+    screen.getByRole('button', { name: '对照译文' }).click()
     screen.getByRole('button', { name: 'AI 助手' }).click()
-    expect(onToggleDrawer).toHaveBeenNthCalledWith(1, 'outline')
-    expect(onToggleDrawer).toHaveBeenNthCalledWith(2, 'assistant')
+    expect(onToggleOutline).toHaveBeenCalledTimes(1)
+    expect(onToggleTranslation).toHaveBeenCalledTimes(1)
+    expect(onToggleAssistant).toHaveBeenCalledTimes(1)
   })
 })

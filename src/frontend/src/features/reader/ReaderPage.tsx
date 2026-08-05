@@ -25,7 +25,7 @@ import type { AnnotationRect } from './PdfPage'
 import type { PDFDocumentProxy } from './pdfjs'
 import { loadDocument } from './pdfjs'
 import { ReaderLayout } from './ReaderLayout'
-import { ReaderToolbar, type DrawerPanel } from './ReaderToolbar'
+import { ReaderToolbar } from './ReaderToolbar'
 import { SelectionPopover } from './SelectionPopover'
 import { TranslationPane } from './TranslationPane'
 import { useReadingPosition } from './useReadingPosition'
@@ -37,6 +37,10 @@ const JOB_POLL_MS = 1200
 const ZOOM_MIN = 0.5
 const ZOOM_MAX = 4
 const ZOOM_STEP = 0.05
+
+// The right rail is either translation (对照译文) or the AI assistant, never
+// both at the same time. `null` = collapsed.
+type RightMode = 'translation' | 'assistant' | null
 
 // A frozen empty list shared across pages that have no annotations, so the
 // annotation prop's referential identity stays stable and pages don't re-render.
@@ -54,26 +58,15 @@ export function ReaderPage() {
   const [engines, setEngines] = useState<Engine[]>([])
   const [engine, setEngine] = useState<string>('')
   const [scale, setScale] = useState(1)
-  // The right drawer holds the AI assistant; the left drawer holds the
-  // outline. Each is independently openable. "Translation" is not a drawer
-  // — it is the right rail, controlled by a single toggle.
-  const [drawer, setDrawer] = useState<DrawerPanel>('outline')
-  const [leftOpen, setLeftOpen] = useState(false)
-  // The right side has two modes: "assistant" (the AI panel) and
-  // "translation" (对照译文). Exactly one is open at a time on the right
-  // edge; both are independent of the left drawer.
-  const [rightOpen, setRightOpen] = useState(false)
+  // Left drawer: outline (PDF 书签). Toggling it never touches the right side.
+  const [outlineOpen, setOutlineOpen] = useState(true)
+  // Right side: mutually exclusive. Default to translation open so users see
+  // the bilingual view immediately.
+  const [rightMode, setRightMode] = useState<RightMode>('translation')
   const [hoveredBlockId, setHoveredBlockId] = useState<number | null>(null)
   const [activeBlockId, setActiveBlockId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const [showTranslation, setShowTranslation] = useState(true)
-  // The right side either shows translation (default) or the assistant.
-  // Keeping the right rail's content in one variable avoids the
-  // "translation + assistant side-by-side" combination, which is what the
-  // user actually asked for: 对照译文 and AI助手 are two modes of the right
-  // edge, not two independent drawers.
-  const rightIsAssistant = rightOpen && drawer === 'assistant'
 
   const pdfPaneRef = useRef<HTMLDivElement>(null)
   const [selection, clearSelection] = useTextSelection(pdfPaneRef)
@@ -293,28 +286,17 @@ export function ReaderPage() {
     box?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, [])
 
-  const toggleDrawer = useCallback(
-    (panel: DrawerPanel) => {
-      if (panel === 'outline') {
-        // Independent of the right side.
-        setLeftOpen((current) => {
-          const next = !current
-          if (next) setDrawer('outline')
-          return next
-        })
-        return
-      }
-      // Right-side panel: opens the right side and switches its content. If
-      // the assistant is already open, clicking the button closes the
-      // right side entirely (the user is dismissing it).
-      setRightOpen((currentRightOpen) => {
-        const isCurrentlyAssistant = currentRightOpen && drawer === 'assistant'
-        if (isCurrentlyAssistant) return false
-        setDrawer('assistant')
-        return true
-      })
-    },
-    [drawer],
+  // Toggle semantics: each button is a plain on/off switch. Click = open if
+  // closed, close if open. 对照译文 and AI 助手 share the right side, so
+  // opening one closes the other. 书签 is fully independent (left side).
+  const toggleOutline = useCallback(() => setOutlineOpen((v) => !v), [])
+  const toggleTranslation = useCallback(
+    () => setRightMode((m) => (m === 'translation' ? null : 'translation')),
+    [],
+  )
+  const toggleAssistant = useCallback(
+    () => setRightMode((m) => (m === 'assistant' ? null : 'assistant')),
+    [],
   )
 
   const selectionContext = useMemo(() => {
@@ -362,22 +344,23 @@ export function ReaderPage() {
     <p className="page-state">PDF 加载中…</p>
   )
 
-  const right = rightIsAssistant ? (
-    <AssistantPanel
-      documentId={documentId}
-      onJumpToBlock={(blockId) => jumpToBlock(blockId)}
-    />
-  ) : showTranslation ? (
-    <TranslationPane
-      blocks={blocks}
-      activeBlockId={activeBlockId}
-      hoveredBlockId={hoveredBlockId}
-      translating={Boolean(isTranslating)}
-      onHoverBlock={setHoveredBlockId}
-      onSelectBlock={jumpToBlock}
-      onTranslateBlock={translateOneBlock}
-    />
-  ) : null
+  const right =
+    rightMode === 'assistant' ? (
+      <AssistantPanel
+        documentId={documentId}
+        onJumpToBlock={(blockId) => jumpToBlock(blockId)}
+      />
+    ) : rightMode === 'translation' ? (
+      <TranslationPane
+        blocks={blocks}
+        activeBlockId={activeBlockId}
+        hoveredBlockId={hoveredBlockId}
+        translating={Boolean(isTranslating)}
+        onHoverBlock={setHoveredBlockId}
+        onSelectBlock={jumpToBlock}
+        onTranslateBlock={translateOneBlock}
+      />
+    ) : null
 
   return (
     <div className="reader">
@@ -392,22 +375,12 @@ export function ReaderPage() {
         progress={progress}
         onStartTranslation={() => void startTranslation(false)}
         onCancelTranslation={() => void cancelTranslation()}
-        showTranslation={showTranslation && !rightIsAssistant}
-        onToggleTranslation={() => {
-          // The right edge is shared between 对照译文 and AI 助手 — switching
-          // to one closes the other. Clicking 对照译文 while it is already
-          // the active mode closes the right side entirely.
-          if (showTranslation && !rightIsAssistant) {
-            setRightOpen(false)
-          } else {
-            setRightOpen(true)
-            setDrawer('outline')
-            setShowTranslation(true)
-          }
-        }}
-        drawer={drawer}
-        drawerOpen={leftOpen || rightOpen}
-        onToggleDrawer={toggleDrawer}
+        outlineActive={outlineOpen}
+        translationActive={rightMode === 'translation'}
+        assistantActive={rightMode === 'assistant'}
+        onToggleOutline={toggleOutline}
+        onToggleTranslation={toggleTranslation}
+        onToggleAssistant={toggleAssistant}
         pageJump={pdf ? { current: position.visiblePage, total: pdf.numPages } : null}
         scale={scale}
         onJump={jumpToPage}
@@ -440,15 +413,12 @@ export function ReaderPage() {
 
       <ReaderLayout
         pdf={pdfPane}
-        left={leftOpen ? <OutlinePanel pdf={pdf} onJump={jumpToPage} /> : null}
+        left={outlineOpen ? <OutlinePanel pdf={pdf} onJump={jumpToPage} /> : null}
         right={right}
-        leftOpen={leftOpen}
-        rightOpen={rightIsAssistant || showTranslation}
-        onCloseLeft={() => setLeftOpen(false)}
-        onCloseRight={() => {
-          setRightOpen(false)
-          setShowTranslation(false)
-        }}
+        leftOpen={outlineOpen}
+        rightOpen={rightMode !== null}
+        onCloseLeft={() => setOutlineOpen(false)}
+        onCloseRight={() => setRightMode(null)}
         pdfRef={pdfPaneRef}
         onPdfScroll={handlePaneScroll}
       />

@@ -2,9 +2,14 @@
  * The reader's top toolbar.
  *
  * Three clusters, left to right:
- *   - left:   返回图书馆 + 文档标题
- *   - center: 引擎 + 翻译全文 + 页码跳转 + 缩放
- *   - right:  对照译文 + AI 助手 + 书签
+ *   - left:   返回图书馆 + 文档标题 + 书签开关
+ *   - center: 页码跳转 + 缩放百分比
+ *   - right:  翻译引擎 + 翻译全文 + 对照译文 + AI 助手
+ *
+ * The 对照译文 / AI 助手 / 书签 toggles are state-driven. The parent passes
+ * `activeXxx: boolean` per toggle; this component just renders the active
+ * state. Toggle semantics (single click on = open, single click on again =
+ * close) are owned by ReaderPage.
  *
  * All state lives in the parent (ReaderPage); this component is purely
  * presentational so the layout can be unit-tested without standing up the
@@ -15,8 +20,6 @@ import type { ReactNode } from 'react'
 
 import type { Engine, TranslateJob } from '@/api/types'
 import { EnginePicker, PageJump, ZoomControls } from './ReaderControls'
-
-export type DrawerPanel = 'outline' | 'assistant'
 
 export interface ReaderToolbarProps {
   title: string
@@ -30,13 +33,13 @@ export interface ReaderToolbarProps {
   progress: { done: number; total: number }
   onStartTranslation: () => void
   onCancelTranslation: () => void
-  /** "对照译文" button state. */
-  showTranslation: boolean
+  /** Active state for each toggle button. */
+  outlineActive: boolean
+  translationActive: boolean
+  assistantActive: boolean
+  onToggleOutline: () => void
   onToggleTranslation: () => void
-  /** PDF outline ("书签") and AI assistant drawers. */
-  drawer: DrawerPanel
-  drawerOpen: boolean
-  onToggleDrawer: (panel: DrawerPanel) => void
+  onToggleAssistant: () => void
   pageJump: { current: number; total: number } | null
   scale: number
   onJump: (page: number) => void
@@ -54,11 +57,12 @@ export function ReaderToolbar({
   progress,
   onStartTranslation,
   onCancelTranslation,
-  showTranslation,
+  outlineActive,
+  translationActive,
+  assistantActive,
+  onToggleOutline,
   onToggleTranslation,
-  drawer,
-  drawerOpen,
-  onToggleDrawer,
+  onToggleAssistant,
   pageJump,
   scale,
   onJump,
@@ -76,9 +80,25 @@ export function ReaderToolbar({
         <h1 className="reader__title" title={title}>
           {title}
         </h1>
+        <button
+          type="button"
+          className={`reader__drawer-toggle${outlineActive ? ' active' : ''}`}
+          onClick={onToggleOutline}
+          aria-pressed={outlineActive}
+          title="PDF 原生书签（书签栏在页面左侧）"
+        >
+          书签
+        </button>
       </div>
 
       <div className="reader__toolbar-cluster reader__toolbar-cluster--center">
+        {pageJump && (
+          <PageJump current={pageJump.current} total={pageJump.total} onJump={onJump} />
+        )}
+        <ZoomControls scale={scale} onChange={onScaleChange} />
+      </div>
+
+      <div className="reader__toolbar-cluster reader__toolbar-cluster--right">
         <EnginePicker engines={engines} value={engine} onChange={onEngineChange} />
         <button
           type="button"
@@ -96,39 +116,23 @@ export function ReaderToolbar({
             取消
           </button>
         )}
-        {pageJump && (
-          <PageJump current={pageJump.current} total={pageJump.total} onJump={onJump} />
-        )}
-        <ZoomControls scale={scale} onChange={onScaleChange} />
-      </div>
-
-      <div className="reader__toolbar-cluster reader__toolbar-cluster--right">
         <button
           type="button"
-          className={`reader__drawer-toggle${showTranslation ? ' active' : ''}`}
-          aria-pressed={showTranslation}
+          className={`reader__drawer-toggle${translationActive ? ' active' : ''}`}
           onClick={onToggleTranslation}
-          title="显示 / 隐藏对照译文"
+          aria-pressed={translationActive}
+          title="对照译文（与 AI 助手互斥，右侧栏）"
         >
           对照译文
         </button>
         <button
           type="button"
-          className={`reader__drawer-toggle${drawerOpen && drawer === 'assistant' ? ' active' : ''}`}
-          onClick={() => onToggleDrawer('assistant')}
-          aria-pressed={drawerOpen && drawer === 'assistant'}
-          title="AI 助手"
+          className={`reader__drawer-toggle${assistantActive ? ' active' : ''}`}
+          onClick={onToggleAssistant}
+          aria-pressed={assistantActive}
+          title="AI 助手（与对照译文互斥，右侧栏）"
         >
           AI 助手
-        </button>
-        <button
-          type="button"
-          className={`reader__drawer-toggle${drawerOpen && drawer === 'outline' ? ' active' : ''}`}
-          onClick={() => onToggleDrawer('outline')}
-          aria-pressed={drawerOpen && drawer === 'outline'}
-          title="PDF 原生书签"
-        >
-          书签
         </button>
       </div>
     </header>
