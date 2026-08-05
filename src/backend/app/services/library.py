@@ -213,16 +213,26 @@ async def _parse_remaining_pages(
     body_size: float,
     page_count: int,
 ) -> None:
-    """Background sweep: parse pages 2..N in batches and persist them."""
+    """Background sweep: parse pages 2..N in batches and persist them.
+
+    Batches run concurrently. Each `parse_pdf_pages` call opens its own fitz
+    document handle, so worker threads never share state; the semaphore caps
+    how many batches parse at once so a huge PDF cannot exhaust the default
+    executor. Results are persisted in page order once all workers finish, so
+    the DB sees a single ordered sweep rather than interleaved writes.
+    """
     remaining = list(range(2, page_count + 1))
     BATCH = 20
-    try:
-        for offset in range(0, len(remaining), BATCH):
-            batch = remaining[offset : offset + BATCH]
+    batches = [remaining[offset : offset + BATCH] for offset in range(0, len(remaining), BATCH)]
+    semaphore = asyncio.Semaphore(3)
+
+    async def parse_batch(batch: list[int]) -> tuple[list[int], list | None]:
+        async with semaphore:
             try:
                 blocks = await asyncio.to_thread(
                     _safe_parse_pages, path, fallback_title, batch, body_size
                 )
+                return batch, blocks
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "文档 %s 后台解析第 %d-%d 页失败: %s",
@@ -231,8 +241,12 @@ async def _parse_remaining_pages(
                     batch[-1],
                     exc,
                 )
-                # Continue with the next batch; partial is better than nothing.
-                continue
+                # Partial is better than nothing; the next batch still runs.
+                return batch, None
+
+    try:
+        results = await asyncio.gather(*(parse_batch(batch) for batch in batches))
+        for batch, blocks in results:
             if not blocks:
                 continue
             async with SessionLocal() as session:
@@ -285,9 +299,24 @@ async def block_total(session: AsyncSession, user_id: int, document_id: int) -> 
 async def delete_document(session: AsyncSession, user_id: int, document_id: int) -> None:
     """Remove a document, its blocks and its stored file."""
     document = await get_document(session, user_id, document_id)
-    path = document_path(document)
+    stored_name = document.stored_name
     await session.delete(document)
     await session.commit()
-    # Only unlink once the row is gone, so a failed delete never orphans the DB.
-    if path.exists():
-        await asyncio.to_thread(path.unlink, True)
+    await cleanup_unreferenced_files(session, [stored_name])
+
+
+async def cleanup_unreferenced_files(session: AsyncSession, stored_names: list[str]) -> None:
+    """Unlink stored files that no remaining document row references.
+
+    Files are content-addressed and shared: two users importing the same PDF
+    get two rows but one file. Unlinking on the first row's delete would break
+    the other row, so every removal path funnels through this check.
+    """
+    uploads = get_settings().uploads_dir
+    for name in set(stored_names):
+        remaining = await session.scalar(
+            select(func.count()).select_from(Document).where(Document.stored_name == name)
+        )
+        path = uploads / name
+        if not remaining and path.exists():
+            await asyncio.to_thread(path.unlink, True)

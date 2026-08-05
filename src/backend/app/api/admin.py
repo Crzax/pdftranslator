@@ -144,15 +144,24 @@ async def delete_user(
     admin: CurrentUser = None,
     session: AsyncSession = Depends(get_session),
 ) -> None:
+    from app.models import Document
+    from app.services.library import cleanup_unreferenced_files
+
     _require_admin(admin)
     target = await session.get(User, user_id)
     if target is None:
         raise HTTPException(status_code=404, detail="用户不存在")
     if target.id == admin.id:
         raise HTTPException(status_code=400, detail="不能删除自己")
-    # Cascade deletes the user's documents (and their files via cleanup path).
+    # The FK cascade removes the user's document rows; remember their files so
+    # the unreferenced ones can be unlinked afterwards.
+    stored_names = list(
+        (await session.scalars(select(Document.stored_name).where(Document.user_id == user_id)))
+        .all()
+    )
     await session.delete(target)
     await session.commit()
+    await cleanup_unreferenced_files(session, stored_names)
 
 
 # --- global config -----------------------------------------------------------

@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 
 from app import auth, translation
 from app.config import get_settings
-from app.db import engine, init_db
+from app.db import enforce_env_admin, engine, init_db
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     )
     settings.ensure_dirs()
     await init_db()
+    await enforce_env_admin()
     await translation.startup()
     logger.info("服务已启动，数据目录 %s", settings.data_dir.resolve())
     try:

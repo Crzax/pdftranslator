@@ -207,6 +207,35 @@ async def init_db() -> None:
         await conn.run_sync(Base.metadata.create_all)
 
 
+async def enforce_env_admin() -> None:
+    """The .env-configured account is the only admin.
+
+    Admin rights granted any other way (an older ADMIN_USERNAME that has since
+    changed, a promotion through the admin panel) are revoked here on every
+    boot, so the env file stays the single source of truth for who is admin.
+    """
+    import logging
+
+    from sqlalchemy import update
+
+    from app.models import User
+
+    logger = logging.getLogger(__name__)
+    settings = get_settings()
+    username = settings.admin_username.strip()
+    if not username or not settings.admin_password:
+        return
+    async with SessionLocal() as session:
+        result = await session.execute(
+            update(User)
+            .where(User.role == "admin", User.username != username)
+            .values(role="user")
+        )
+        if result.rowcount:
+            logger.info("已将 %d 个非 .env 配置的管理员降级为普通用户", result.rowcount)
+        await session.commit()
+
+
 async def get_session() -> AsyncIterator[AsyncSession]:
     """FastAPI dependency yielding a request-scoped session."""
     async with SessionLocal() as session:

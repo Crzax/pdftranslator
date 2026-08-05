@@ -50,6 +50,33 @@ async def test_admin_status_flags_is_admin(api: httpx.AsyncClient, monkeypatch):
         await admin.aclose()
 
 
+async def test_enforce_env_admin_demotes_stale_admins(api: httpx.AsyncClient, monkeypatch):
+    """Only the .env account stays admin after a restart-style assertion."""
+    from sqlalchemy import select
+
+    from app.db import SessionLocal, enforce_env_admin
+    from app.models import User
+
+    # Two admins exist: one from the env, one promoted earlier by other means.
+    admin = await _admin_client(api, monkeypatch)
+    try:
+        await admin.post(
+            "/api/admin/users",
+            json={"username": "stale", "password": "stale123", "role": "admin"},
+        )
+    finally:
+        await admin.aclose()
+
+    await enforce_env_admin()
+
+    async with SessionLocal() as session:
+        roles = dict(
+            (await session.execute(select(User.username, User.role))).all()
+        )
+    assert roles["root"] == "admin"
+    assert roles["stale"] == "user"
+
+
 # --- user management --------------------------------------------------------
 
 
@@ -89,6 +116,44 @@ async def test_admin_cannot_delete_self(api: httpx.AsyncClient, monkeypatch):
         me = next(u for u in (await admin.get("/api/admin/users")).json() if u["role"] == "admin")
         response = await admin.delete(f"/api/admin/users/{me['id']}")
         assert response.status_code == 400
+    finally:
+        await admin.aclose()
+
+
+async def test_admin_deletes_user_with_documents(api: httpx.AsyncClient, monkeypatch, pdf_bytes):
+    """Deleting a user cascades their documents without a NOT NULL violation."""
+    admin = await _admin_client(api, monkeypatch)
+    try:
+        await admin.post(
+            "/api/admin/users",
+            json={"username": "deleteme", "password": "pass123456"},
+        )
+        target_id = next(
+            u["id"] for u in (await admin.get("/api/admin/users")).json()
+            if u["username"] == "deleteme"
+        )
+        # The user uploads a document, so the delete must cascade its rows.
+        async with _fresh(api) as user_client:
+            await user_client.post(
+                "/api/auth/login", json={"username": "deleteme", "password": "pass123456"}
+            )
+            boundary = "boundary"
+            body = (
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="file"; filename="x.pdf"\r\n'
+                "Content-Type: application/pdf\r\n\r\n"
+            ).encode() + pdf_bytes + f"\r\n--{boundary}--\r\n".encode()
+            upload = await user_client.post(
+                "/api/documents",
+                content=body,
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            )
+            assert upload.status_code == 201, upload.text
+
+        response = await admin.delete(f"/api/admin/users/{target_id}")
+        assert response.status_code == 204
+        remaining = (await admin.get("/api/admin/users")).json()
+        assert all(u["username"] != "deleteme" for u in remaining)
     finally:
         await admin.aclose()
 

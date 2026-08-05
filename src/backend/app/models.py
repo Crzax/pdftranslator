@@ -72,8 +72,15 @@ class User(TimestampMixin, Base):
     ai_extra_headers: Mapped[str] = mapped_column(Text, default="")
     ai_auth_scheme: Mapped[str] = mapped_column(String(16), default="bearer")
 
-    documents: Mapped[list["Document"]] = relationship(back_populates="owner")
-    vocabulary: Mapped[list["VocabularyEntry"]] = relationship(back_populates="owner")
+    # `passive_deletes=True` defers the cascade to the DB's ON DELETE CASCADE;
+    # without it the ORM "helpfully" SET NULLs the children's user_id first,
+    # which the NOT NULL constraint rejects — deleting a user 500s.
+    documents: Mapped[list["Document"]] = relationship(
+        back_populates="owner", cascade="all, delete-orphan", passive_deletes=True
+    )
+    vocabulary: Mapped[list["VocabularyEntry"]] = relationship(
+        back_populates="owner", cascade="all, delete-orphan", passive_deletes=True
+    )
 
 
 class GlobalConfig(Base):
