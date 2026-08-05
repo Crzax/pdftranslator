@@ -43,10 +43,11 @@ WEB_PORT=9000 docker compose up -d
 
 ## 数据与备份
 
-所有状态都在 `pdf-data` 卷里：
+所有状态都在项目根目录的 `./data`（docker-compose 里以 bind mount 挂到容器
+`/data`，不用 Docker 命名卷，位置固定、好找好备份）：
 
 ```
-/data
+./data
 ├── library.db      SQLite（用户、文档、段落、译文、单词本、会话、AI 配置）
 ├── secret.key      会话签名密钥（AUTH_SECRET 为空时自动生成）
 └── uploads/        PDF 原文件，按内容哈希命名
@@ -56,23 +57,23 @@ WEB_PORT=9000 docker compose up -d
 
 ### 备份
 
+直接打包宿主机目录即可：
+
 ```bash
-docker compose exec backend tar czf - -C /data . > backup-$(date +%F).tar.gz
+tar czf backup-$(date +%F).tar.gz -C ./data .
 ```
 
 ### 恢复
 
 ```bash
 docker compose down
-docker volume rm pdftranslator_pdf-data
+tar xzf backup-2026-08-04.tar.gz -C ./data
 docker compose up -d backend
-docker compose exec -T backend tar xzf - -C /data < backup-2026-08-04.tar.gz
 docker compose restart backend
 ```
 
 `library.db` 含每个账号的明文 API 密钥（存放在用户行），备份文件请妥善保管。
-若丢弃了 `/data`（例如 `docker compose down -v`），记得设回 `AUTH_SECRET`，
-否则既有会话全部失效。
+若丢弃了 `./data`，记得设回 `AUTH_SECRET`，否则既有会话全部失效。
 
 ### 迁移到另一台机器
 

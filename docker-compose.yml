@@ -4,8 +4,8 @@
 #   docker compose up -d --build
 #   open http://localhost:8080
 #
-# Uploaded PDFs and the SQLite database live in the `pdf-data` volume and
-# survive rebuilds.
+# Uploaded PDFs and the SQLite database live in `./data` (the DATA_DIR bind
+# mount) and survive rebuilds.
 
 services:
   backend:
@@ -33,7 +33,9 @@ services:
       # nginx is the only client, so it is also the only allowed origin.
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
     volumes:
-      - pdf-data:/data
+      # Bind mount so the data lives in a predictable `./data` directory
+      # (SQLite DB, uploads, session secret) instead of a Docker-managed volume.
+      - ./data:/data
     # Not published by default: the frontend proxies /api internally. Uncomment
     # to reach the API (and its /docs) directly from the host.
     # ports:
@@ -52,6 +54,3 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-
-volumes:
-  pdf-data:
