@@ -19,6 +19,20 @@ interface SplitterOptions {
   max?: number
   /** "horizontal" splits left/right, "vertical" splits top/bottom. */
   direction?: SplitDirection
+  /**
+   * Measure pointer ratios against this element instead of the returned
+   * `containerRef`. Use this when the sized pane resizes during the drag:
+   * measuring against the pane itself makes the denominator shift mid-drag,
+   * which reads as jittery, overshooting movement. A stable parent (e.g. the
+   * flex row holding both panes) keeps the math linear.
+   */
+  measureRef?: React.RefObject<HTMLElement | null>
+  /**
+   * True when the sized pane sits at the far edge of the container (e.g. a
+   * right-hand drawer): the pointer at the container's right edge means 100%
+   * for that pane, at the left edge 0%.
+   */
+  invert?: boolean
 }
 
 export interface Splitter {
@@ -59,6 +73,8 @@ export function useSplitter({
   min = 20,
   max = 80,
   direction = 'horizontal',
+  measureRef,
+  invert = false,
 }: SplitterOptions): Splitter {
   const clamp = useCallback(
     (value: number) => Math.min(max, Math.max(min, value)),
@@ -80,14 +96,20 @@ export function useSplitter({
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
       event.preventDefault()
-      const container = containerRef.current
+      const container = measureRef?.current ?? containerRef.current
       if (!container) return
       setDragging(true)
 
       // Pointer capture keeps events coming even when the cursor outruns the
-      // handle, which happens constantly during a fast drag.
+      // handle, which happens constantly during a fast drag. Guarded: an
+      // already-released (or synthetic) pointer id would otherwise abort the
+      // whole drag before the listeners attach.
       const handle = event.currentTarget as HTMLElement
-      handle.setPointerCapture(event.pointerId)
+      try {
+        handle.setPointerCapture(event.pointerId)
+      } catch {
+        // Capture is best-effort; the listeners below still track the drag.
+      }
 
       const move = (moveEvent: PointerEvent) => {
         const bounds = container.getBoundingClientRect()
@@ -95,12 +117,18 @@ export function useSplitter({
           direction === 'horizontal'
             ? (moveEvent.clientX - bounds.left) / bounds.width
             : (moveEvent.clientY - bounds.top) / bounds.height
-        if (Number.isFinite(ratio)) setPercent(clamp(ratio * 100))
+        if (Number.isFinite(ratio)) {
+          setPercent(clamp((invert ? 1 - ratio : ratio) * 100))
+        }
       }
 
       const up = () => {
         setDragging(false)
-        handle.releasePointerCapture(event.pointerId)
+        try {
+          handle.releasePointerCapture(event.pointerId)
+        } catch {
+          // Symmetric with the capture guard above.
+        }
         handle.removeEventListener('pointermove', move)
         handle.removeEventListener('pointerup', up)
         handle.removeEventListener('pointercancel', up)
@@ -110,7 +138,7 @@ export function useSplitter({
       handle.addEventListener('pointerup', up)
       handle.addEventListener('pointercancel', up)
     },
-    [clamp, direction],
+    [clamp, direction, invert, measureRef],
   )
 
   const onKeyDown = useCallback(
@@ -119,16 +147,17 @@ export function useSplitter({
       const increase = direction === 'horizontal' ? 'ArrowRight' : 'ArrowDown'
       if (event.key === decrease) {
         event.preventDefault()
-        setPercent((current) => clamp(current - KEY_STEP))
+        // Inverted: the pane grows as the divider moves toward the start edge.
+        setPercent((current) => clamp(invert ? current + KEY_STEP : current - KEY_STEP))
       } else if (event.key === increase) {
         event.preventDefault()
-        setPercent((current) => clamp(current + KEY_STEP))
+        setPercent((current) => clamp(invert ? current - KEY_STEP : current + KEY_STEP))
       } else if (event.key === 'Home') {
         event.preventDefault()
         setPercent(clamp(initial))
       }
     },
-    [clamp, direction, initial],
+    [clamp, direction, initial, invert],
   )
 
   const reset = useCallback(() => setPercent(clamp(initial)), [clamp, initial])

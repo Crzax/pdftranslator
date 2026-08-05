@@ -79,6 +79,41 @@ describe('ReaderLayout', () => {
     expect(order).toEqual(['left', undefined, 'pdf', undefined, 'right'])
   })
 
+  it('gives the PDF pane the solo class when both drawers are closed', () => {
+    const ref = makeRef()
+    const { container } = render(
+      <ReaderLayout
+        pdf={<div>PDF</div>}
+        pdfRef={ref}
+        onPdfScroll={() => {}}
+        leftOpen={false}
+        rightOpen={false}
+        onCloseLeft={() => {}}
+        onCloseRight={() => {}}
+      />,
+    )
+    const pdf = container.querySelector('.reader__pdf')!
+    expect(pdf.classList.contains('reader__pdf--solo')).toBe(true)
+  })
+
+  it('does not mark the PDF pane solo while a drawer is open', () => {
+    const ref = makeRef()
+    const { container } = render(
+      <ReaderLayout
+        pdf={<div>PDF</div>}
+        right={<div>R</div>}
+        pdfRef={ref}
+        onPdfScroll={() => {}}
+        leftOpen={false}
+        rightOpen
+        onCloseLeft={() => {}}
+        onCloseRight={() => {}}
+      />,
+    )
+    const pdf = container.querySelector('.reader__pdf')!
+    expect(pdf.classList.contains('reader__pdf--solo')).toBe(false)
+  })
+
   it('forwards scroll events from the PDF pane', () => {
     const ref = makeRef()
     let scrolled = 0

@@ -15,7 +15,7 @@
  * refs and event handlers — keeping the parent small enough to read.
  */
 
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 
 import { useSplitter } from './useSplitter'
 
@@ -52,30 +52,39 @@ export function ReaderLayout({
   pdfRef,
   onPdfScroll,
 }: ReaderLayoutProps) {
+  // Both splitters measure against the body row: its width stays constant
+  // during a drag, so the pointer→percent mapping is linear. Measuring against
+  // the drawer itself would shift the denominator as the drawer resizes, which
+  // is exactly the jitter the user feels as "无法正确拖动".
+  const bodyRef = useRef<HTMLDivElement>(null)
   const leftSplit = useSplitter({
     storageKey: 'pdft:reader-left-split',
     initial: 22,
     min: MIN_SIDE,
     max: MAX_SIDE,
+    measureRef: bodyRef,
   })
   const rightSplit = useSplitter({
     storageKey: 'pdft:reader-right-split',
     initial: 34,
     min: MIN_SIDE,
     max: MAX_SIDE,
+    measureRef: bodyRef,
+    // The right drawer grows leftward: pointer at the body's right edge = 100%.
+    invert: true,
   })
 
   // PDF is whatever the two sides leave. If the user dragged both sides over
   // 100% together, scale them down proportionally so the PDF stays visible.
+  const solo = !leftOpen && !rightOpen
   const leftPercent = leftOpen ? leftSplit.percent : 0
   const rightPercent = rightOpen ? rightSplit.percent : 0
   const scale = 100 / Math.max(100, leftPercent + rightPercent)
   const leftWidth = leftOpen ? `${leftPercent * scale}%` : undefined
   const rightWidth = rightOpen ? `${rightPercent * scale}%` : undefined
-  const pdfWidth =
-    leftOpen || rightOpen
-      ? `${Math.max(MIN_PDF, (100 - leftPercent - rightPercent) * scale)}%`
-      : undefined
+  const pdfWidth = solo
+    ? undefined
+    : `${Math.max(MIN_PDF, (100 - leftPercent - rightPercent) * scale)}%`
 
   const layoutClass = [
     'reader__body',
@@ -85,13 +94,12 @@ export function ReaderLayout({
     .join(' ')
 
   return (
-    <div className={layoutClass}>
+    <div className={layoutClass} ref={bodyRef}>
       {leftOpen && (
         <aside
           className="reader__drawer reader__drawer--left"
           aria-label="左侧侧栏"
           style={{ width: leftWidth, flexBasis: leftWidth }}
-          ref={leftSplit.containerRef}
         >
           <button
             type="button"
@@ -114,8 +122,11 @@ export function ReaderLayout({
         />
       )}
 
+      {/* When solo the pane must fill the row (`--solo`), otherwise
+          `flex: 0 0 auto` shrinks it to the page width and the page hugs the
+          left edge instead of centering. */}
       <div
-        className="reader__pdf"
+        className={solo ? 'reader__pdf reader__pdf--solo' : 'reader__pdf'}
         ref={pdfRef}
         onScroll={onPdfScroll}
         style={pdfWidth ? { width: pdfWidth, flexBasis: pdfWidth } : undefined}
@@ -137,7 +148,6 @@ export function ReaderLayout({
           className="reader__drawer reader__drawer--right"
           aria-label="右侧侧栏"
           style={{ width: rightWidth, flexBasis: rightWidth }}
-          ref={rightSplit.containerRef}
         >
           <button
             type="button"

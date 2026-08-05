@@ -303,20 +303,26 @@ blockquote {
 }
 
 .reader__toolbar {
-  display: flex;
+  /* Three zones with a truly centered middle: the side groups take what they
+     need and the page/zoom cluster sits dead center regardless of their
+     widths. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 16px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
-  flex-wrap: wrap;
 }
 .reader__back { white-space: nowrap; }
 .reader__title {
   font-size: 15px;
   margin: 0;
-  flex: 1;
-  min-width: 120px;
+  /* Shrink but never grow: the 书签 toggle should hug the title, not drift
+     to the far end of a stretched cluster. */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 36ch;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -354,6 +360,8 @@ blockquote {
   gap: 24px;
   background: var(--bg);
 }
+/* No drawers open: fill the row so the pages centre horizontally. */
+.reader__pdf--solo { flex: 1 1 auto; width: 100%; }
 .reader__side {
   /* Takes whatever the PDF pane leaves. */
   flex: 1 1 auto;
@@ -585,11 +593,32 @@ blockquote {
 .selection-popover__definitions li { margin-bottom: 6px; }
 .selection-popover__footer {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 6px 12px;
   border-top: 1px solid var(--border);
+}
+.selection-popover__source { font-size: 11px; color: var(--text-muted); }
+
+/* --- annotation management card -------------------------------------------- */
+
+.annotation-popover__text {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text);
+  /* Long quotes get clamped so the card stays compact. */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.annotation-popover__note {
+  margin: 0 0 8px;
+  padding: 8px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface-2);
+  font-size: 13px;
 }
 
 /* --- assistant ------------------------------------------------------------ */
@@ -842,18 +871,17 @@ blockquote {
   color: var(--text);
   margin-bottom: 8px;
 }
-.reader__toolbar-cluster { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.reader__toolbar-cluster { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; }
 .reader__toolbar-cluster--left {
-  flex: 1 1 auto;
+  justify-self: start;
   min-width: 0;
 }
 .reader__toolbar-cluster--center {
-  flex: 0 1 auto;
-  justify-content: center;
+  justify-self: center;
 }
 .reader__toolbar-cluster--right {
-  flex: 0 0 auto;
-  gap: 4px;
+  justify-self: end;
+  gap: 8px;
 }
 
 /* Engine picker: label sits on the same line as the select so 翻译全文 can

@@ -52,6 +52,8 @@ interface PdfPageProps {
   onSelectBlock: (blockId: number) => void
   /** Called when the user clicks an internal link (PDF goto). */
   onJumpToPage: (page: number) => void
+  /** Called when the user clicks an existing highlight/note on the page. */
+  onAnnotationClick?: (annotation: AnnotationRect, anchor: { x: number; y: number }) => void
 }
 
 export interface AnnotationRect {
@@ -85,11 +87,16 @@ export function PdfPage({
   onHoverBlock,
   onSelectBlock,
   onJumpToPage,
+  onAnnotationClick,
 }: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textLayerRef = useRef<HTMLDivElement>(null)
   const stackRef = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState({ width: 0, height: 0 })
+  // Scale-1 page size, measured once. The rendered size derives from it
+  // synchronously (`base * scale`), so a zoom change resizes every page in the
+  // same render pass — that atomicity is what the zoom-anchor restore in
+  // ReaderPage relies on. (pdf.js viewports scale linearly.)
+  const [baseSize, setBaseSize] = useState<{ width: number; height: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Whether this page is close enough to the viewport to be worth rasterising.
   const [near, setNear] = useState(false)
@@ -100,13 +107,17 @@ export function PdfPage({
     let cancelled = false
     void pdf.getPage(pageNumber).then((page) => {
       if (cancelled) return
-      const viewport = page.getViewport({ scale })
-      setSize({ width: viewport.width, height: viewport.height })
+      const viewport = page.getViewport({ scale: 1 })
+      setBaseSize({ width: viewport.width, height: viewport.height })
     })
     return () => {
       cancelled = true
     }
-  }, [pdf, pageNumber, scale])
+  }, [pdf, pageNumber])
+
+  const size = baseSize
+    ? { width: baseSize.width * scale, height: baseSize.height * scale }
+    : { width: 0, height: 0 }
 
   /** Internal link clicks in the PDF text layer (PDF "goto" links). */
   useEffect(() => {
@@ -194,7 +205,6 @@ export function PdfPage({
         canvas.height = Math.floor(viewport.height * ratio)
         canvas.style.width = `${viewport.width}px`
         canvas.style.height = `${viewport.height}px`
-        setSize({ width: viewport.width, height: viewport.height })
 
         const task = page.render({
           canvasContext: context,
@@ -256,6 +266,21 @@ export function PdfPage({
     // A click that ends a text selection is the user picking words, not a
     // paragraph — leave the popover alone in that case.
     if (window.getSelection()?.toString().trim()) return
+    const bounds = event.currentTarget.getBoundingClientRect()
+    if (bounds.width && bounds.height) {
+      const x = (event.clientX - bounds.left) / bounds.width
+      const y = (event.clientY - bounds.top) / bounds.height
+      // Highlights sit above paragraphs: if the click lands on one, the user
+      // wants to manage it (取消高亮), not select the paragraph underneath.
+      // Later annotations paint on top, so test them first.
+      const hit = [...annotations]
+        .reverse()
+        .find((a) => x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1)
+      if (hit) {
+        onAnnotationClick?.(hit, { x: event.clientX, y: event.clientY })
+        return
+      }
+    }
     const block = blockAt(event)
     if (block) onSelectBlock(block.id)
   }

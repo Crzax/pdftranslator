@@ -58,12 +58,21 @@ export function useTextSelection(
         text.length < MIN_SELECTION_CHARS ||
         text.length > MAX_SELECTION_CHARS
       ) {
+        // An empty selection here is almost always the browser collapsing the
+        // highlight because the user pressed a button INSIDE the popover (e.g.
+        // 批注). Clearing state would unmount the popover mid-interaction, so
+        // we leave it alone — dismissal is owned by pointerdown-in-PDF and the
+        // popover's own outside-click handler.
+        return
+      }
+      // A non-empty selection outside the PDF pane (e.g. the user started
+      // selecting in a drawer) dismisses ours. The empty case is filtered out
+      // above, so popover-button clicks never reach this branch.
+      const container = containerRef.current
+      if (container && !container.contains(active.anchorNode)) {
         setSelection(null)
         return
       }
-      // Ignore selections made outside the reader (e.g. in the sidebar).
-      const container = containerRef.current
-      if (container && !container.contains(active.anchorNode)) return
 
       const range = active.getRangeAt(0)
       const rect = range.getBoundingClientRect()
@@ -72,8 +81,15 @@ export function useTextSelection(
       if (!rect.width && !rect.height) return
 
       // Find the page the selection sits in (each page is data-testid="pdf-page-N")
-      // and normalize the rect so it survives zoom changes.
-      const pageElement = (active.anchorNode as HTMLElement | null)?.closest(
+      // and normalize the rect so it survives zoom changes. The anchor of a real
+      // drag-selection is almost always a *Text* node, which has no `.closest` —
+      // walking up via parentElement is what keeps the popover from silently
+      // dying on a TypeError.
+      const anchorElement =
+        active.anchorNode instanceof Element
+          ? active.anchorNode
+          : active.anchorNode?.parentElement ?? null
+      const pageElement = anchorElement?.closest(
         '[data-testid^="pdf-page-"]'
       ) as HTMLElement | null
       const pageRect = pageElement?.getBoundingClientRect()

@@ -23,9 +23,13 @@ interface SelectionPopoverProps {
   context: string
   /** Engine picked in the reader toolbar, so selections match the full text. */
   engine?: string
+  /** Engine display label for the translation footer (e.g. "Google 翻译"). */
+  engineLabel?: string
   onClose: () => void
   /** Called after a highlight/note is saved so the parent can re-render the overlay. */
   onAnnotationSaved?: (annotation: api.Annotation) => void
+  /** Called after an annotation is removed so the parent can drop the overlay. */
+  onAnnotationDeleted?: (annotationId: number) => void
 }
 
 const POPOVER_WIDTH = 360
@@ -39,8 +43,10 @@ export function SelectionPopover({
   documentId,
   context,
   engine,
+  engineLabel,
   onClose,
   onAnnotationSaved,
+  onAnnotationDeleted,
 }: SelectionPopoverProps) {
   const [mode, setMode] = useState<Mode>('menu')
   const [translation, setTranslation] = useState<TranslateTextResult | null>(null)
@@ -48,6 +54,8 @@ export function SelectionPopover({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState('')
+  // The annotation this popover just created, so it can be undone in place.
+  const [savedAnnotation, setSavedAnnotation] = useState<api.Annotation | null>(null)
   const ref = useRef<HTMLDivElement>(null)
 
   const isWord = isWordSelection(selection.text)
@@ -83,10 +91,25 @@ export function SelectionPopover({
         text: selection.text,
         note,
       })
+      setSavedAnnotation(created)
       onAnnotationSaved?.(created)
       setMode(note ? 'noted' : 'highlighted')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '保存失败')
+    }
+  }
+
+  /** Undo the highlight/note this popover just created. */
+  async function undoAnnotation() {
+    if (!savedAnnotation) return
+    setError(null)
+    try {
+      await api.deleteAnnotation(documentId, savedAnnotation.id)
+      onAnnotationDeleted?.(savedAnnotation.id)
+      setSavedAnnotation(null)
+      setMode('menu')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '取消失败')
     }
   }
 
@@ -200,7 +223,7 @@ export function SelectionPopover({
           </>
         )}
 
-        {mode === 'noted' && (
+        {mode === 'noted' && !savedAnnotation && (
           <form
             className="selection-popover__form"
             onSubmit={(event) => {
@@ -226,10 +249,27 @@ export function SelectionPopover({
           </form>
         )}
 
-        {(mode === 'highlighted' || mode === 'noted') && (
-          <p className="success small">{mode === 'noted' ? '✓ 批注已保存' : '✓ 已高亮'}</p>
+        {(mode === 'highlighted' || (mode === 'noted' && savedAnnotation)) && (
+          <div className="selection-popover__menu">
+            <span className="success small">
+              {mode === 'noted' ? '✓ 批注已保存' : '✓ 已高亮'}
+            </span>
+            <button type="button" onClick={() => void undoAnnotation()}>
+              {mode === 'noted' ? '删除批注' : '取消高亮'}
+            </button>
+          </div>
         )}
       </div>
+
+      {/* Where the answer came from. Word lookups name the dictionary, phrase
+          translations name the engine — users learn which source to trust. */}
+      {mode === 'translating' && (translation || lookup) && (
+        <footer className="selection-popover__footer">
+          <span className="selection-popover__source">
+            {lookup ? lookup.source : `${engineLabel ?? translation?.engine ?? ''} 翻译`}
+          </span>
+        </footer>
+      )}
     </div>
   )
 }

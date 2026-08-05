@@ -12,13 +12,14 @@
  * OutlinePanel live under their own files; this one wires them together.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
 import * as api from '@/api/client'
 import type { Block, DocumentDetail, Engine, TranslateJob } from '@/api/types'
 import { AssistantPanel } from '@/features/assistant/AssistantPanel'
 import { findSourceBlock, groupByPage, sentenceAround, translationProgress } from './alignment'
+import { AnnotationPopover } from './AnnotationPopover'
 import { OutlinePanel } from './OutlinePanel'
 import { PdfPage } from './PdfPage'
 import type { AnnotationRect } from './PdfPage'
@@ -67,6 +68,11 @@ export function ReaderPage() {
   const [activeBlockId, setActiveBlockId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  // Clicked existing highlight/note → management card at the click point.
+  const [annotationCard, setAnnotationCard] = useState<{
+    id: number
+    anchor: { x: number; y: number }
+  } | null>(null)
 
   const pdfPaneRef = useRef<HTMLDivElement>(null)
   const [selection, clearSelection] = useTextSelection(pdfPaneRef)
@@ -153,6 +159,48 @@ export function ReaderPage() {
     return () => window.clearInterval(timer)
   }, [documentId, engine, isTranslating, refreshBlocks])
 
+  // Zoom anchor: the page point sitting at the viewport's vertical middle.
+  // Captured before every scale change so the layout effect can put that exact
+  // point back — without this, zooming re-lays-out the pages above the current
+  // one and the view silently slides up the document.
+  const zoomAnchor = useRef<{ page: number; ratio: number } | null>(null)
+
+  /** Change zoom while pinning the mid-viewport content in place. */
+  const changeScale = useCallback((next: number | ((current: number) => number)) => {
+    const pane = pdfPaneRef.current
+    if (pane) {
+      const bounds = pane.getBoundingClientRect()
+      const middle = bounds.top + bounds.height / 2
+      for (const element of pane.querySelectorAll('[data-testid^="pdf-page-"]')) {
+        const rect = element.getBoundingClientRect()
+        if (rect.height > 0 && rect.top <= middle && rect.bottom >= middle) {
+          zoomAnchor.current = {
+            page: Number(element.getAttribute('data-testid')?.replace('pdf-page-', '')),
+            ratio: (middle - rect.top) / rect.height,
+          }
+          break
+        }
+      }
+    }
+    setScale(next)
+  }, [])
+
+  useLayoutEffect(() => {
+    const anchor = zoomAnchor.current
+    if (!anchor) return
+    zoomAnchor.current = null
+    const pane = pdfPaneRef.current
+    const element = pane?.querySelector(`[data-testid="pdf-page-${anchor.page}"]`)
+    if (!pane || !element) return
+    // Page sizes already reflect the new scale (PdfPage derives them
+    // synchronously), so this correction lands before the paint.
+    const paneRect = pane.getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    const current = rect.top + anchor.ratio * rect.height
+    const target = paneRect.top + paneRect.height / 2
+    pane.scrollTop += current - target
+  }, [scale])
+
   // Ctrl/Cmd + wheel and Ctrl/Cmd +/-/0, the zoom gestures users already
   // expect from every other PDF viewer. Bound to the document rather than the
   // pane because the pane only mounts after loading finishes — an effect
@@ -162,20 +210,20 @@ export function ReaderPage() {
       if (!event.ctrlKey && !event.metaKey) return
       if (!pdfPaneRef.current?.contains(event.target as Node)) return
       event.preventDefault()
-      setScale((current) => (event.deltaY < 0 ? nextStep(current) : previousStep(current)))
+      changeScale((current) => (event.deltaY < 0 ? nextStep(current) : previousStep(current)))
     }
 
     function onKeyDown(event: KeyboardEvent) {
       if (!event.ctrlKey && !event.metaKey) return
       if (event.key === '=' || event.key === '+') {
         event.preventDefault()
-        setScale(nextStep)
+        changeScale(nextStep)
       } else if (event.key === '-') {
         event.preventDefault()
-        setScale(previousStep)
+        changeScale(previousStep)
       } else if (event.key === '0') {
         event.preventDefault()
-        setScale(1)
+        changeScale(1)
       }
     }
 
@@ -187,7 +235,7 @@ export function ReaderPage() {
       window.document.removeEventListener('wheel', onWheel)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [])
+  }, [changeScale])
 
   // Reading position: save on scroll, restore on first load.
   const position = useReadingPosition({
@@ -239,6 +287,10 @@ export function ReaderPage() {
 
   const handleAnnotationSaved = useCallback((annotation: api.Annotation) => {
     setAnnotations((current) => [...current, annotation])
+  }, [])
+
+  const handleAnnotationDeleted = useCallback((annotationId: number) => {
+    setAnnotations((current) => current.filter((a) => a.id !== annotationId))
   }, [])
 
   async function startTranslation(force = false) {
@@ -338,6 +390,9 @@ export function ReaderPage() {
         onHoverBlock={setHoveredBlockId}
         onSelectBlock={setActiveBlockId}
         onJumpToPage={jumpToPage}
+        onAnnotationClick={(annotation, anchor) =>
+          setAnnotationCard({ id: annotation.id, anchor })
+        }
       />
     ))
   ) : (
@@ -384,7 +439,7 @@ export function ReaderPage() {
         pageJump={pdf ? { current: position.visiblePage, total: pdf.numPages } : null}
         scale={scale}
         onJump={jumpToPage}
-        onScaleChange={setScale}
+        onScaleChange={changeScale}
       />
 
       {(error || job?.error || document.parse_error) && (
@@ -429,10 +484,27 @@ export function ReaderPage() {
           documentId={documentId}
           context={selectionContext.context}
           engine={engine || undefined}
+          engineLabel={engines.find((e) => e.name === engine)?.label}
           onClose={clearSelection}
           onAnnotationSaved={handleAnnotationSaved}
+          onAnnotationDeleted={handleAnnotationDeleted}
         />
       )}
+
+      {annotationCard &&
+        (() => {
+          const target = annotations.find((a) => a.id === annotationCard.id)
+          if (!target) return null
+          return (
+            <AnnotationPopover
+              annotation={target}
+              anchor={annotationCard.anchor}
+              documentId={documentId}
+              onClose={() => setAnnotationCard(null)}
+              onDeleted={handleAnnotationDeleted}
+            />
+          )
+        })()}
     </div>
   )
 }

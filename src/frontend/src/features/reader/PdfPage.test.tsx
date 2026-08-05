@@ -8,7 +8,7 @@
  * needs a test rather than a comment.
  */
 
-import { render, waitFor } from '@testing-library/react'
+import { fireEvent, render, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Block } from '@/api/types'
@@ -244,5 +244,71 @@ describe('PdfPage lazy rendering', () => {
     } finally {
       globalThis.IntersectionObserver = original
     }
+  })
+})
+
+describe('PdfPage annotation clicks', () => {
+  const annotation = {
+    id: 9,
+    kind: 'highlight' as const,
+    color: 'yellow',
+    x0: 0.2,
+    y0: 0.2,
+    x1: 0.4,
+    y1: 0.3,
+    text: 'fox',
+    note: '',
+  }
+
+  /** Click the text layer at a known fraction of its box. */
+  function clickAt(layer: HTMLElement, fx: number, fy: number) {
+    layer.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 600, height: 800, right: 600, bottom: 800 }) as DOMRect
+    fireEvent.click(layer, { clientX: 600 * fx, clientY: 800 * fy })
+  }
+
+  it('reports a click on an existing highlight instead of selecting the block', async () => {
+    const onAnnotationClick = vi.fn()
+    const onSelectBlock = vi.fn()
+    const { container } = render(
+      <PdfPage
+        pdf={fakePdf()}
+        scale={1}
+        {...props}
+        annotations={[annotation]}
+        onAnnotationClick={onAnnotationClick}
+        onSelectBlock={onSelectBlock}
+      />,
+    )
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled())
+    const layer = container.querySelector<HTMLElement>('.pdf-page__text-layer')!
+    // (0.3, 0.25) sits inside the annotation rect (0.2..0.4, 0.2..0.3).
+    clickAt(layer, 0.3, 0.25)
+    expect(onAnnotationClick).toHaveBeenCalledWith(
+      annotation,
+      expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }),
+    )
+    expect(onSelectBlock).not.toHaveBeenCalled()
+  })
+
+  it('falls through to the block when the click misses every annotation', async () => {
+    const onAnnotationClick = vi.fn()
+    const onSelectBlock = vi.fn()
+    const { container } = render(
+      <PdfPage
+        pdf={fakePdf()}
+        scale={1}
+        {...props}
+        annotations={[annotation]}
+        onAnnotationClick={onAnnotationClick}
+        onSelectBlock={onSelectBlock}
+      />,
+    )
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled())
+    const layer = container.querySelector<HTMLElement>('.pdf-page__text-layer')!
+    // (0.15, 0.15) is inside the block (0.1..0.9, 0.1..0.2) but outside the annotation.
+    clickAt(layer, 0.15, 0.15)
+    expect(onAnnotationClick).not.toHaveBeenCalled()
+    expect(onSelectBlock).toHaveBeenCalledWith(1)
   })
 })

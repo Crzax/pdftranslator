@@ -166,6 +166,53 @@ describe('useSplitter', () => {
       expect(result.current.dragging).toBe(false)
       expect(result.current.percent).toBe(50)
     })
+
+    it('measures against an external measureRef when provided', () => {
+      // The stable parent (1000px wide) is what the pointer maps onto — not
+      // the pane being resized, whose width would shift mid-drag.
+      const parent = document.createElement('div')
+      parent.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 1000, height: 500 }) as DOMRect
+      const measureRef = { current: parent } as React.RefObject<HTMLElement | null>
+      const { result } = renderHook(() =>
+        useSplitter({ storageKey: KEY, initial: 50, measureRef }),
+      )
+      // Deliberately give the internal ref a DIFFERENT width; if the hook
+      // measured against it, the percentages below would come out wrong.
+      const wrong = document.createElement('div')
+      wrong.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 100, height: 500 }) as DOMRect
+      ;(result.current.containerRef as { current: unknown }).current = wrong
+
+      const handle = fakeHandle()
+      startDrag(result, handle)
+      act(() => handle.listeners.get('pointermove')!({ clientX: 300 } as PointerEvent))
+      expect(result.current.percent).toBe(30)
+    })
+
+    it('invert maps the far edge to 100% (right-side drawers)', () => {
+      const { result } = renderHook(() =>
+        useSplitter({ storageKey: KEY, initial: 50, invert: true }),
+      )
+      stubContainer(result)
+      const handle = fakeHandle()
+      startDrag(result, handle)
+      // Pointer 300px from the left of a 1000px container → 70% for the pane
+      // anchored at the right edge.
+      act(() => handle.listeners.get('pointermove')!({ clientX: 300 } as PointerEvent))
+      expect(result.current.percent).toBe(70)
+    })
+
+    it('invert swaps the arrow keys', () => {
+      const { result } = renderHook(() =>
+        useSplitter({ storageKey: KEY, initial: 50, invert: true }),
+      )
+      // ArrowLeft moves the divider left → a right-anchored pane gets wider.
+      act(() => result.current.handleProps.onKeyDown(arrow('ArrowLeft')))
+      expect(result.current.percent).toBe(52)
+      act(() => result.current.handleProps.onKeyDown(arrow('ArrowRight')))
+      expect(result.current.percent).toBe(50)
+    })
   })
 
   describe('keyboard and reset', () => {

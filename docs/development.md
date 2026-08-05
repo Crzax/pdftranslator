@@ -93,6 +93,7 @@ docker compose down              # 加 -v 连数据卷一起删
 | 引擎/页码/缩放控件 | `frontend/src/features/reader/ReaderControls.tsx` |
 | 右侧译文样式与占位 | `frontend/src/features/reader/TranslationPane.tsx` |
 | 划词弹窗 | `frontend/src/features/reader/SelectionPopover.tsx` |
+| 高亮/批注管理卡片 | `frontend/src/features/reader/AnnotationPopover.tsx` |
 | 助手面板与流式渲染 | `frontend/src/features/assistant/AssistantPanel.tsx` |
 | 接口调用、SSE 解析 | `frontend/src/api/client.ts` |
 | 配色、布局、主题 | `frontend/src/styles/app.css` |
