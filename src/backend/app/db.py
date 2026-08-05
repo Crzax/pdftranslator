@@ -227,9 +227,7 @@ async def enforce_env_admin() -> None:
         return
     async with SessionLocal() as session:
         result = await session.execute(
-            update(User)
-            .where(User.role == "admin", User.username != username)
-            .values(role="user")
+            update(User).where(User.role == "admin", User.username != username).values(role="user")
         )
         if result.rowcount:
             logger.info("已将 %d 个非 .env 配置的管理员降级为普通用户", result.rowcount)

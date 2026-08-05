@@ -156,8 +156,9 @@ async def delete_user(
     # The FK cascade removes the user's document rows; remember their files so
     # the unreferenced ones can be unlinked afterwards.
     stored_names = list(
-        (await session.scalars(select(Document.stored_name).where(Document.user_id == user_id)))
-        .all()
+        (
+            await session.scalars(select(Document.stored_name).where(Document.user_id == user_id))
+        ).all()
     )
     await session.delete(target)
     await session.commit()

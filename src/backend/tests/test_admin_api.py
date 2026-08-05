@@ -70,9 +70,7 @@ async def test_enforce_env_admin_demotes_stale_admins(api: httpx.AsyncClient, mo
     await enforce_env_admin()
 
     async with SessionLocal() as session:
-        roles = dict(
-            (await session.execute(select(User.username, User.role))).all()
-        )
+        roles = dict((await session.execute(select(User.username, User.role))).all())
     assert roles["root"] == "admin"
     assert roles["stale"] == "user"
 
@@ -129,7 +127,8 @@ async def test_admin_deletes_user_with_documents(api: httpx.AsyncClient, monkeyp
             json={"username": "deleteme", "password": "pass123456"},
         )
         target_id = next(
-            u["id"] for u in (await admin.get("/api/admin/users")).json()
+            u["id"]
+            for u in (await admin.get("/api/admin/users")).json()
             if u["username"] == "deleteme"
         )
         # The user uploads a document, so the delete must cascade its rows.
@@ -139,10 +138,14 @@ async def test_admin_deletes_user_with_documents(api: httpx.AsyncClient, monkeyp
             )
             boundary = "boundary"
             body = (
-                f"--{boundary}\r\n"
-                'Content-Disposition: form-data; name="file"; filename="x.pdf"\r\n'
-                "Content-Type: application/pdf\r\n\r\n"
-            ).encode() + pdf_bytes + f"\r\n--{boundary}--\r\n".encode()
+                (
+                    f"--{boundary}\r\n"
+                    'Content-Disposition: form-data; name="file"; filename="x.pdf"\r\n'
+                    "Content-Type: application/pdf\r\n\r\n"
+                ).encode()
+                + pdf_bytes
+                + f"\r\n--{boundary}--\r\n".encode()
+            )
             upload = await user_client.post(
                 "/api/documents",
                 content=body,
