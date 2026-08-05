@@ -1,6 +1,6 @@
 # PDF Translator — one command to run the whole stack.
 #
-#   cp .env.example .env   # optional: AI key, proxy, upload limit
+#   cp .env.example .env   # optional: admin account, SMTP, proxy
 #   docker compose up -d --build
 #   open http://localhost:8080
 #
