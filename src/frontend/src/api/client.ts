@@ -96,10 +96,27 @@ export const login = (username: string, password: string) =>
     body: JSON.stringify({ username, password }),
   })
 
-export const register = (username: string, password: string) =>
+export const register = (
+  username: string,
+  password: string,
+  email?: string,
+  code?: string,
+) =>
   request<AuthStatus>('/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, email: email ?? '', code: code ?? '' }),
+  })
+
+export const requestEmailCode = (email: string) =>
+  request<void>('/auth/request-code', { method: 'POST', body: JSON.stringify({ email }) })
+
+export const requestPasswordReset = (email: string) =>
+  request<void>('/auth/forgot', { method: 'POST', body: JSON.stringify({ email }) })
+
+export const resetPassword = (token: string, password: string) =>
+  request<AuthStatus>('/auth/reset', {
+    method: 'POST',
+    body: JSON.stringify({ token, password }),
   })
 
 export const logout = () => request<void>('/auth/logout', { method: 'POST' })

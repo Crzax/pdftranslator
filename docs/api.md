@@ -31,15 +31,28 @@
 { "required": true, "authenticated": false, "is_admin": false }
 ```
 
+### `POST /api/auth/request-code`
+
+```json
+{ "email": "alice@example.com" }
+```
+
+向邮箱发送一个注册验证码（SMTP 需已配置，否则返回 `503`）。验证码 10 分钟
+有效、单次使用。同一邮箱重复请求会使旧验证码失效。
+
 ### `POST /api/auth/register`
 
 ```json
-{ "username": "alice", "password": "你的密码" }
+{ "username": "alice", "password": "你的密码", "email": "alice@example.com", "code": "123456" }
 ```
 
 创建账号并直接下发会话 Cookie，返回 `201`。用户名须为字母数字及 `_.-`，
 密码至少 6 位；用户名已占用返回 `409`。当注册被管理员关闭时返回 `403`；
 但用 `ADMIN_USERNAME`/`ADMIN_PASSWORD` 登录/注册不受此限制。
+
+当 **SMTP 已配置**时，`email` 与 `code` 必填，且需通过
+`POST /api/auth/request-code` 获取并校验，否则返回 `400`。SMTP 未配置时
+这两个字段可省略，回退到简单的用户名+密码注册。
 
 ### `POST /api/auth/login`
 
@@ -54,6 +67,24 @@
 ### `POST /api/auth/logout`
 
 `204`，清除 Cookie。
+
+### `POST /api/auth/forgot`
+
+```json
+{ "email": "alice@example.com" }
+```
+
+向绑定该邮箱的账号发送一个重置链接（SMTP 需已配置）。无论邮箱是否存在都返回
+`204`（不泄露哪些地址有账号）。
+
+### `POST /api/auth/reset`
+
+```json
+{ "token": "邮件中的重置链接", "password": "新密码" }
+```
+
+用邮件中的链接重置密码，成功后下发会话 Cookie。链接 30 分钟有效、单次使用；
+无效或过期返回 `400`。
 
 ### 数据与配置隔离
 

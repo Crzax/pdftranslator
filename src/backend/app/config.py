@@ -40,6 +40,23 @@ class Settings(BaseSettings):
     http_proxy: str = ""
     https_proxy: str = ""
 
+    # Bootstrap administrator: logging in with these promotes (or creates) the
+    # account to admin, which unlocks the /api/admin endpoints.
+    admin_username: str = ""
+    admin_password: str = ""
+
+    # Outbound email (registration verification codes, password reset).
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_secure: bool = False  # STARTTLS when False, implicit TLS when True
+    smtp_user: str = ""
+    smtp_pass: str = ""
+    smtp_name: str = ""  # "From" display name
+    smtp_from: str = ""  # falls back to smtp_user when empty
+    # QQ and other providers use a private CA; disable strict verification by
+    # default so STARTTLS still works out of the box.
+    smtp_tls_reject_unauth: bool = False
+
     cors_origins: str = "*"
     log_level: str = "INFO"
 

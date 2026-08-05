@@ -1,4 +1,4 @@
-"""Register, login, logout and session status."""
+"""Register, login, logout, session status, email verification & password reset."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import auth
+from app import auth, authcodes, emailing
 from app.config import get_settings
 from app.db import get_session
 from app.models import GlobalConfig, User
@@ -17,6 +17,25 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 class CredentialsIn(BaseModel):
     username: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=6, max_length=256)
+
+
+class RegisterIn(CredentialsIn):
+    # When SMTP is configured, registration requires a verified email.
+    email: str = Field(default="", max_length=255)
+    code: str = Field(default="", max_length=10)
+
+
+class EmailIn(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+
+
+class ResetRequestIn(EmailIn):
+    pass
+
+
+class ResetConfirmIn(BaseModel):
+    token: str = Field(min_length=10, max_length=256)
     password: str = Field(min_length=6, max_length=256)
 
 
@@ -68,13 +87,25 @@ async def status(request: Request, session: AsyncSession = Depends(get_session))
     return AuthStatusOut(required=True, authenticated=True, is_admin=user.role == "admin")
 
 
+@router.post("/request-code", status_code=204)
+async def request_code(payload: EmailIn, session: AsyncSession = Depends(get_session)) -> None:
+    """Send a signup verification code to an email address (SMTP required)."""
+    if not emailing.smtp_configured():
+        raise HTTPException(status_code=503, detail="邮件服务未配置")
+    code = await authcodes.issue_code(session, payload.email.strip().lower(), "signup")
+    await emailing.send_mail(
+        payload.email.strip(),
+        "【PDF 翻译阅读器】注册验证码",
+        f"你的注册验证码是：{code}\n10 分钟内有效。如果不是你本人操作，请忽略本邮件。",
+    )
+
+
 @router.post("/register", response_model=AuthStatusOut, status_code=201)
 async def register(
-    payload: CredentialsIn, response: Response, session: AsyncSession = Depends(get_session)
+    payload: RegisterIn, response: Response, session: AsyncSession = Depends(get_session)
 ) -> AuthStatusOut:
     username = payload.username.strip()
-    # Admin bootstrapping: if these are the env admin credentials, allow the
-    # admin account even when registration is closed.
+    # Admin bootstrapping: allow the admin account even when registration is closed.
     admin = await _admin_credentials(session)
     if admin and username == admin[0]:
         user = await _promote_or_create_admin(session, username, admin[1])
@@ -86,7 +117,22 @@ async def register(
         raise HTTPException(status_code=403, detail="注册已关闭")
     if await _find_user(session, username):
         raise HTTPException(status_code=409, detail="用户名已被占用")
-    user = User(username=username, password_hash=auth.hash_password(payload.password))
+
+    # When SMTP is on, self-signup requires a verified email.
+    if emailing.smtp_configured():
+        if not payload.email or not payload.code:
+            raise HTTPException(status_code=400, detail="请填写邮箱并输入验证码")
+        if not await authcodes.verify_code(
+            session, payload.email.strip().lower(), "signup", payload.code
+        ):
+            raise HTTPException(status_code=400, detail="验证码无效或已过期")
+
+    user = User(
+        username=username,
+        password_hash=auth.hash_password(payload.password),
+        email=payload.email.strip().lower(),
+        email_verified=bool(payload.email),
+    )
     session.add(user)
     await session.commit()
     await session.refresh(user)
@@ -119,3 +165,38 @@ async def login(
 @router.post("/logout", status_code=204)
 async def logout(response: Response) -> None:
     auth.clear_session_cookie(response)
+
+
+@router.post("/forgot", status_code=204)
+async def forgot(payload: ResetRequestIn, session: AsyncSession = Depends(get_session)) -> None:
+    """Email a password-reset link to the account bound to this address."""
+    if not emailing.smtp_configured():
+        raise HTTPException(status_code=503, detail="邮件服务未配置")
+    email = payload.email.strip().lower()
+    user = await session.scalar(select(User).where(User.email == email))
+    if user is None:
+        # Never reveal which addresses have accounts; just pretend to send.
+        return
+    token = await authcodes.issue_reset(session, user.id)
+    await emailing.send_mail(
+        email,
+        "【PDF 翻译阅读器】重置密码",
+        f"请用以下链接重置密码：{token}\n30 分钟内有效。",
+    )
+
+
+@router.post("/reset", response_model=AuthStatusOut)
+async def reset(
+    payload: ResetConfirmIn, response: Response, session: AsyncSession = Depends(get_session)
+) -> AuthStatusOut:
+    """Complete a password reset with the emailed token."""
+    user_id = await authcodes.consume_reset(session, payload.token)
+    if user_id is None:
+        raise HTTPException(status_code=400, detail="链接无效或已过期")
+    user = await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=400, detail="链接无效或已过期")
+    user.password_hash = auth.hash_password(payload.password)
+    await session.commit()
+    _session(user, response)
+    return AuthStatusOut(required=True, authenticated=True, is_admin=user.role == "admin")

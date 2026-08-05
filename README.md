@@ -26,6 +26,9 @@
 **多用户**：注册即开账号，登录后可配置自己的 AI 接口（base_url / 密钥 / 模型均按账号隔离）；
 文档、单词本与会话数据同样按账号隔离，互不可见。
 
+**邮箱验证**：配置 SMTP 后，注册需填邮箱并输入邮件验证码（10 分钟有效），
+支持通过邮箱找回密码；未配置 SMTP 时注册仅需用户名+密码。
+
 ---
 
 ## 快速开始
@@ -83,6 +86,10 @@ API 文档见 <http://localhost:8000/docs>。
 | `AUTH_SECRET` | — | 会话签名密钥；留空则自动生成并存入 `DATA_DIR/secret.key` |
 | `ADMIN_USERNAME` | — | 管理员账号；用该凭据登录即自动成为管理员 |
 | `ADMIN_PASSWORD` | — | 管理员密码 |
+| `SMTP_HOST` | — | 邮件服务器；配置后注册需邮箱验证码、支持找回密码 |
+| `SMTP_PORT` | `587` | SMTP 端口；`SMTP_SECURE=false` 走 STARTTLS |
+| `SMTP_USER` / `SMTP_PASS` | — | 发件账号（QQ 邮箱等需授权码） |
+| `SMTP_NAME` | — | 发件显示名 |
 | `WEB_PORT` | `8080` | 网页对外端口（compose） |
 | `HTTPS_PROXY` | — | 出网代理，国内访问 Google 时可能需要 |
 | `MAX_UPLOAD_MB` | `100` | 单文件上传上限，nginx 会自动跟随 |

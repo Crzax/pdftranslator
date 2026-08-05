@@ -31,6 +31,13 @@ services:
       # Bootstrap administrator account.
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # Outbound email (registration codes / password reset).
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_NAME: ${SMTP_NAME:-}
       AI_EXTRA_HEADERS: ${AI_EXTRA_HEADERS:-}
       AI_AUTH_SCHEME: ${AI_AUTH_SCHEME:-bearer}
       # nginx is the only client, so it is also the only allowed origin.

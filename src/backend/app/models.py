@@ -52,6 +52,9 @@ class User(TimestampMixin, Base):
     role: Mapped[str] = mapped_column(String(16), default="user")
     # Disabled accounts cannot log in.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Contact & verification. email may be empty for legacy/self-signup accounts.
+    email: Mapped[str] = mapped_column(String(255), default="")
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # Per-user defaults & AI endpoint. Blank means "not configured"; admins fall
     # back to the global config, regular users must fill these in themselves.
@@ -90,6 +93,32 @@ class GlobalConfig(Base):
     ai_translate_model: Mapped[str] = mapped_column(String(128), default="")
     ai_extra_headers: Mapped[str] = mapped_column(Text, default="")
     ai_auth_scheme: Mapped[str] = mapped_column(String(16), default="bearer")
+
+
+class EmailCode(Base):
+    """One-time email verification code (registration / account binding)."""
+
+    __tablename__ = "email_codes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    # Purpose distinguishes signup verification from other flows.
+    purpose: Mapped[str] = mapped_column(String(16))  # "signup" | "bind"
+    code_hash: Mapped[str] = mapped_column(String(128))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PasswordReset(Base):
+    """Single-use token for resetting a forgotten password by email."""
+
+    __tablename__ = "password_resets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(128), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class Document(TimestampMixin, Base):
