@@ -27,7 +27,10 @@ export interface TextSelection {
 
 // Grace period after release: the browser settles the selection asynchronously.
 const SETTLE_MS = 60
+// Cap the length so a paste-then-select does not send a 1MB string to the server.
+// Lower bound stays at 1 — a single character is enough to want a popover.
 const MAX_SELECTION_CHARS = 5000
+const MIN_SELECTION_CHARS = 1
 
 export function useTextSelection(
   containerRef: React.RefObject<HTMLElement>,
@@ -48,7 +51,13 @@ export function useTextSelection(
       const active = window.getSelection()
       const text = active?.toString().replace(/\s+/g, ' ').trim() ?? ''
 
-      if (!active || active.rangeCount === 0 || !text || text.length > MAX_SELECTION_CHARS) {
+      if (
+        !active ||
+        active.rangeCount === 0 ||
+        !text ||
+        text.length < MIN_SELECTION_CHARS ||
+        text.length > MAX_SELECTION_CHARS
+      ) {
         setSelection(null)
         return
       }

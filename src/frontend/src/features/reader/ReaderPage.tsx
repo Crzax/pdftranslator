@@ -1,8 +1,15 @@
 /**
- * The reader: original PDF on the left, translations on the right.
+ * The reader: original PDF in the middle, optional drawers on each side.
  *
- * Owns the shared highlight state (`hovered` / `active` block) that keeps the two
- * panes in sync, and polls the translation job while it runs.
+ * This component is the *orchestrator*. It owns the data flow (load the
+ * document, fetch its blocks, poll translation jobs, save reading position)
+ * and threads that state into three small, presentational pieces:
+ *   - ReaderToolbar   — the top bar with engine, translation, zoom, drawer toggles
+ *   - ReaderLayout    — left drawer | PDF | right drawer with two splitters
+ *   - SelectionPopover — the floating action menu when text is selected
+ *
+ * Sub-components like PdfPage, TranslationPane, AssistantPanel and
+ * OutlinePanel live under their own files; this one wires them together.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -17,21 +24,20 @@ import { PdfPage } from './PdfPage'
 import type { AnnotationRect } from './PdfPage'
 import type { PDFDocumentProxy } from './pdfjs'
 import { loadDocument } from './pdfjs'
+import { ReaderLayout } from './ReaderLayout'
+import { ReaderToolbar, type DrawerPanel } from './ReaderToolbar'
 import { SelectionPopover } from './SelectionPopover'
 import { TranslationPane } from './TranslationPane'
-import { useSplitter } from './useSplitter'
+import { useReadingPosition } from './useReadingPosition'
 import { useTextSelection } from './useTextSelection'
 
 const JOB_POLL_MS = 1200
-// How often the reading position is written back.
-const PROGRESS_SAVE_MS = 3000
-// Zoom buttons step by this much; users can also type any value directly.
-const ZOOM_STEP = 0.05
 // Bounds for the zoom input. 50% lets users fit two pages side by side;
 // 400% is the practical canvas budget.
 const ZOOM_MIN = 0.5
 const ZOOM_MAX = 4
-type DrawerPanel = 'translation' | 'outline' | 'assistant'
+const ZOOM_STEP = 0.05
+
 // A frozen empty list shared across pages that have no annotations, so the
 // annotation prop's referential identity stays stable and pages don't re-render.
 const EMPTY_ANNOTATIONS: AnnotationRect[] = []
@@ -48,32 +54,29 @@ export function ReaderPage() {
   const [engines, setEngines] = useState<Engine[]>([])
   const [engine, setEngine] = useState<string>('')
   const [scale, setScale] = useState(1)
-  const [panel, setPanel] = useState<DrawerPanel>('translation')
-  // The right side shows the translation panel; the left drawer shows the
-  // outline or assistant. Each is independently toggleable.
-  const [showTranslation, setShowTranslation] = useState(true)
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const toggleDrawer = useCallback((next: DrawerPanel) => {
-    setDrawerOpen((currentlyOpen) => (currentlyOpen && panel === next ? false : true))
-    setPanel(next)
-  }, [panel])
+  // The right drawer holds the AI assistant; the left drawer holds the
+  // outline. Each is independently openable. "Translation" is not a drawer
+  // — it is the right rail, controlled by a single toggle.
+  const [drawer, setDrawer] = useState<DrawerPanel>('outline')
+  const [leftOpen, setLeftOpen] = useState(false)
+  // The right side has two modes: "assistant" (the AI panel) and
+  // "translation" (对照译文). Exactly one is open at a time on the right
+  // edge; both are independent of the left drawer.
+  const [rightOpen, setRightOpen] = useState(false)
   const [hoveredBlockId, setHoveredBlockId] = useState<number | null>(null)
   const [activeBlockId, setActiveBlockId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  // Page currently in view; the input shows it and "jump" writes to it.
-  const [currentPage, setCurrentPage] = useState<number>(1)
+  const [showTranslation, setShowTranslation] = useState(true)
+  // The right side either shows translation (default) or the assistant.
+  // Keeping the right rail's content in one variable avoids the
+  // "translation + assistant side-by-side" combination, which is what the
+  // user actually asked for: 对照译文 and AI助手 are two modes of the right
+  // edge, not two independent drawers.
+  const rightIsAssistant = rightOpen && drawer === 'assistant'
 
   const pdfPaneRef = useRef<HTMLDivElement>(null)
-  // Guards the one-shot scroll restore, and tracks the page currently in view.
-  const restoredRef = useRef(false)
-  const visiblePageRef = useRef<number | null>(null)
-  const savedPageRef = useRef<number | null>(null)
-  const [restoredPage, setRestoredPage] = useState<number | null>(null)
   const [selection, clearSelection] = useTextSelection(pdfPaneRef)
-
-  // Left/right split, persisted so an adjusted layout survives a reload.
-  const split = useSplitter({ storageKey: 'pdft:reader-split', initial: 56, min: 25, max: 80 })
 
   const pages = useMemo(() => groupByPage(blocks), [blocks])
   const annotationsByPage = useMemo(() => {
@@ -96,6 +99,8 @@ export function ReaderPage() {
     [documentId],
   )
 
+  // Load: document metadata + engine list + PDF + first batch of blocks +
+  // existing annotations + translation job. Runs once per document id.
   useEffect(() => {
     if (!Number.isFinite(documentId)) {
       setError('无效的文档编号')
@@ -113,7 +118,8 @@ export function ReaderPage() {
         if (cancelled) return
         setDocument(detail)
         setEngines(engineList)
-        const preferred = detail.translate_engine ?? engineList.find((e) => e.available)?.name ?? ''
+        const preferred =
+          detail.translate_engine ?? engineList.find((e) => e.available)?.name ?? ''
         setEngine(preferred)
 
         const [loaded] = await Promise.all([
@@ -154,13 +160,10 @@ export function ReaderPage() {
     return () => window.clearInterval(timer)
   }, [documentId, engine, isTranslating, refreshBlocks])
 
-  // Ctrl/Cmd + wheel and Ctrl/Cmd +/-/0, the zoom gestures users already expect
-  // from every other PDF viewer.
-  //
-  // Bound to the document rather than the pane, because the pane only mounts
-  // after loading finishes — an effect reading the ref directly would find it
-  // null and silently never attach. Non-passive so the browser's own page zoom
-  // can be suppressed.
+  // Ctrl/Cmd + wheel and Ctrl/Cmd +/-/0, the zoom gestures users already
+  // expect from every other PDF viewer. Bound to the document rather than the
+  // pane because the pane only mounts after loading finishes — an effect
+  // reading the ref directly would find it null and silently never attach.
   useEffect(() => {
     function onWheel(event: WheelEvent) {
       if (!event.ctrlKey && !event.metaKey) return
@@ -183,8 +186,8 @@ export function ReaderPage() {
       }
     }
 
-    // `window.document`, not `document`: the component's own `document` state
-    // (the PDF being read) shadows the global in this scope.
+    // `window.document`, not `document`: the component's own `document`
+    // state (the PDF being read) shadows the global in this scope.
     window.document.addEventListener('wheel', onWheel, { passive: false })
     window.addEventListener('keydown', onKeyDown)
     return () => {
@@ -193,86 +196,22 @@ export function ReaderPage() {
     }
   }, [])
 
-  // Jump to wherever reading stopped last time. The position was already being
-  // saved, but nothing restored it, so every visit started from page one.
-  //
-  // The DOM is built lazily as pdf.js paints each page; for a 1000-page PDF that
-  // takes a while, so a single setTimeout is unreliable. Poll for the target up
-  // to a few seconds and give up cleanly if the page is out of range.
-  useEffect(() => {
-    if (!pdf || !document || restoredRef.current) return
-    const target = document.last_read_page
-    if (target <= 1) {
-      restoredRef.current = true
-      return
-    }
-    if (target > pdf.numPages) {
-      restoredRef.current = true
-      return
-    }
-
-    const deadline = Date.now() + 3000
-    const poll = () => {
-      const element = window.document.querySelector(
-        `[data-testid="pdf-page-${target}"]`
-      )
-      if (element) {
-        element.scrollIntoView({ block: 'start' })
-        setRestoredPage(target)
-        setCurrentPage(target)
-        visiblePageRef.current = target
-        restoredRef.current = true
-        return
-      }
-      if (Date.now() < deadline) {
-        window.setTimeout(poll, 100)
-      } else {
-        restoredRef.current = true
-      }
-    }
-    const timer = window.setTimeout(poll, 50)
-    return () => window.clearTimeout(timer)
-  }, [document, pdf])
-
-  // Record the current position so the next visit can resume from it.
-  //
-  // Polled rather than reactive: the page in view is tracked in a ref (updating
-  // state on every scroll frame would re-render the whole reader), and a ref
-  // change cannot trigger an effect. Flushing on an interval also coalesces a
-  // long scroll into a single request.
-  useEffect(() => {
-    if (!document) return
-
-    function flush() {
-      const page = visiblePageRef.current
-      // Never save before the restore has run, or opening a document would
-      // immediately overwrite the saved position with page 1.
-      if (!page || !restoredRef.current || page === savedPageRef.current) return
-      savedPageRef.current = page
+  // Reading position: save on scroll, restore on first load.
+  const position = useReadingPosition({
+    documentId,
+    pdf,
+    initialPage: document?.last_read_page ?? 1,
+    onSave: (page) => {
       void api.updateDocument(documentId, { last_read_page: page }).catch(() => {})
-    }
+    },
+  })
 
-    const timer = window.setInterval(flush, PROGRESS_SAVE_MS)
-    // Leaving the reader is the moment progress matters most.
-    window.addEventListener('beforeunload', flush)
-    return () => {
-      window.clearInterval(timer)
-      window.removeEventListener('beforeunload', flush)
-      flush()
-    }
-  }, [document, documentId])
-
-  /** Track which page sits in the middle of the viewport — that is what gets saved.
-   *
-   * Wired as an `onScroll` prop rather than an effect + addEventListener: the
-   * pane is unmounted during loading and `setPdf` lands in an earlier render
-   * than `setLoading(false)`, so an effect keyed on `pdf` would run against a
-   * null ref and silently never attach.
-   */
+  /** Track which page sits in the middle of the viewport — that is what gets saved. */
   const handlePaneScroll = useCallback(() => {
     const pane = pdfPaneRef.current
     if (!pane) return
 
+    position.notifyScroll()
     const bounds = pane.getBoundingClientRect()
     const middle = bounds.top + bounds.height / 2
     let closest: { page: number; distance: number } | null = null
@@ -285,23 +224,25 @@ export function ReaderPage() {
       if (!closest || distance < closest.distance) closest = { page, distance }
     }
     if (closest) {
-      visiblePageRef.current = closest.page
-      setCurrentPage(closest.page)
+      position.setVisiblePage(closest.page)
     }
-  }, [])
+  }, [position])
 
   /** Scroll the requested page to the top of the PDF pane. */
-  const jumpToPage = useCallback((page: number) => {
-    const target = Math.max(1, Math.min(Math.round(page), pdf?.numPages ?? page))
-    const element = window.document.querySelector(
-      `[data-testid="pdf-page-${target}"]`
-    )
-    if (element) {
-      element.scrollIntoView({ block: 'start' })
-      setCurrentPage(target)
-      visiblePageRef.current = target
-    }
-  }, [pdf])
+  const jumpToPage = useCallback(
+    (page: number) => {
+      const target = Math.max(1, Math.min(Math.round(page), pdf?.numPages ?? page))
+      const element = window.document.querySelector(
+        `[data-testid="pdf-page-${target}"]`,
+      )
+      if (element) {
+        element.scrollIntoView({ block: 'start' })
+        position.notifyScroll()
+        position.setVisiblePage(target)
+      }
+    },
+    [pdf, position],
+  )
 
   const handleAnnotationSaved = useCallback((annotation: api.Annotation) => {
     setAnnotations((current) => [...current, annotation])
@@ -314,6 +255,10 @@ export function ReaderPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '启动翻译失败')
     }
+  }
+
+  async function cancelTranslation() {
+    setJob(await api.cancelTranslation(documentId))
   }
 
   /** Translate one paragraph, patching just that row rather than refetching all. */
@@ -348,6 +293,30 @@ export function ReaderPage() {
     box?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, [])
 
+  const toggleDrawer = useCallback(
+    (panel: DrawerPanel) => {
+      if (panel === 'outline') {
+        // Independent of the right side.
+        setLeftOpen((current) => {
+          const next = !current
+          if (next) setDrawer('outline')
+          return next
+        })
+        return
+      }
+      // Right-side panel: opens the right side and switches its content. If
+      // the assistant is already open, clicking the button closes the
+      // right side entirely (the user is dismissing it).
+      setRightOpen((currentRightOpen) => {
+        const isCurrentlyAssistant = currentRightOpen && drawer === 'assistant'
+        if (isCurrentlyAssistant) return false
+        setDrawer('assistant')
+        return true
+      })
+    },
+    [drawer],
+  )
+
   const selectionContext = useMemo(() => {
     if (!selection) return { context: '', page: document?.last_read_page ?? 1 }
     const source = findSourceBlock(blocks, selection.text)
@@ -368,83 +337,82 @@ export function ReaderPage() {
   }
   if (!document) return null
 
+  const backLink = (
+    <Link to="/" className="reader__back">
+      ← 图书馆
+    </Link>
+  )
+  const pdfPane = pdf ? (
+    Array.from({ length: pdf.numPages }, (_, index) => index + 1).map((pageNumber) => (
+      <PdfPage
+        key={pageNumber}
+        pdf={pdf}
+        pageNumber={pageNumber}
+        scale={scale}
+        blocks={pages.get(pageNumber) ?? []}
+        annotations={annotationsByPage.get(pageNumber) ?? EMPTY_ANNOTATIONS}
+        activeBlockId={activeBlockId}
+        hoveredBlockId={hoveredBlockId}
+        onHoverBlock={setHoveredBlockId}
+        onSelectBlock={setActiveBlockId}
+        onJumpToPage={jumpToPage}
+      />
+    ))
+  ) : (
+    <p className="page-state">PDF 加载中…</p>
+  )
+
+  const right = rightIsAssistant ? (
+    <AssistantPanel
+      documentId={documentId}
+      onJumpToBlock={(blockId) => jumpToBlock(blockId)}
+    />
+  ) : showTranslation ? (
+    <TranslationPane
+      blocks={blocks}
+      activeBlockId={activeBlockId}
+      hoveredBlockId={hoveredBlockId}
+      translating={Boolean(isTranslating)}
+      onHoverBlock={setHoveredBlockId}
+      onSelectBlock={jumpToBlock}
+      onTranslateBlock={translateOneBlock}
+    />
+  ) : null
+
   return (
     <div className="reader">
-      <header className="reader__toolbar">
-        <Link to="/" className="reader__back">
-          ← 图书馆
-        </Link>
-        <h1 className="reader__title" title={document.title}>
-          {document.title}
-        </h1>
-
-        <div className="reader__toolbar-cluster reader__toolbar-cluster--left">
-          <label>
-            引擎
-            <select value={engine} onChange={(event) => void changeEngine(event.target.value)}>
-              {engines.map((item) => (
-                <option key={item.name} value={item.name} disabled={!item.available}>
-                  {item.label}
-                  {item.available ? '' : '（不可用）'}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <button type="button" onClick={() => void startTranslation(false)} disabled={isTranslating}>
-            {isTranslating ? '翻译中…' : '翻译全文'}
-          </button>
-          {job?.status === 'done' && (
-            <button type="button" onClick={() => void startTranslation(true)}>
-              重新翻译
-            </button>
-          )}
-          {isTranslating && (
-            <button
-              type="button"
-              onClick={() => void api.cancelTranslation(documentId).then(setJob)}
-            >
-              取消
-            </button>
-          )}
-
-          <span className="reader__progress" data-testid="translate-progress">
-            {progress.done}/{progress.total} 段
-          </span>
-
-          <button
-            type="button"
-            className={showTranslation ? 'active' : ''}
-            onClick={() => setShowTranslation((v) => !v)}
-          >
-            对照译文
-          </button>
-        </div>
-
-        <div className="reader__toolbar-cluster reader__toolbar-cluster--center">
-          {pdf && <PageJump current={currentPage} total={pdf.numPages} onJump={jumpToPage} />}
-          <ZoomControls scale={scale} onChange={setScale} />
-        </div>
-
-        <div className="reader__toolbar-cluster reader__toolbar-cluster--right">
-          <button
-            type="button"
-            className={drawerOpen && panel === 'outline' ? 'active' : ''}
-            onClick={() => toggleDrawer('outline')}
-            title="PDF 原生书签"
-          >
-            书签
-          </button>
-          <button
-            type="button"
-            className={drawerOpen && panel === 'assistant' ? 'active' : ''}
-            onClick={() => toggleDrawer('assistant')}
-            title="AI 助手"
-          >
-            AI 助手
-          </button>
-        </div>
-      </header>
+      <ReaderToolbar
+        title={document.title}
+        back={backLink}
+        engines={engines}
+        engine={engine}
+        onEngineChange={(next) => void changeEngine(next)}
+        job={job}
+        isTranslating={Boolean(isTranslating)}
+        progress={progress}
+        onStartTranslation={() => void startTranslation(false)}
+        onCancelTranslation={() => void cancelTranslation()}
+        showTranslation={showTranslation && !rightIsAssistant}
+        onToggleTranslation={() => {
+          // The right edge is shared between 对照译文 and AI 助手 — switching
+          // to one closes the other. Clicking 对照译文 while it is already
+          // the active mode closes the right side entirely.
+          if (showTranslation && !rightIsAssistant) {
+            setRightOpen(false)
+          } else {
+            setRightOpen(true)
+            setDrawer('outline')
+            setShowTranslation(true)
+          }
+        }}
+        drawer={drawer}
+        drawerOpen={leftOpen || rightOpen}
+        onToggleDrawer={toggleDrawer}
+        pageJump={pdf ? { current: position.visiblePage, total: pdf.numPages } : null}
+        scale={scale}
+        onJump={jumpToPage}
+        onScaleChange={setScale}
+      />
 
       {(error || job?.error || document.parse_error) && (
         <p className="reader__banner error" role="alert">
@@ -452,102 +420,38 @@ export function ReaderPage() {
         </p>
       )}
 
-      {restoredPage !== null && (
+      {position.restoredPage !== null && (
         <p className="reader__banner reader__banner--info" role="status">
-          已回到上次阅读的第 {restoredPage} 页
+          已回到上次阅读的第 {position.restoredPage} 页
           <button
             type="button"
             onClick={() => {
               pdfPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
-              setRestoredPage(null)
+              position.dismissBanner()
             }}
           >
             回到开头
           </button>
-          <button type="button" onClick={() => setRestoredPage(null)}>
+          <button type="button" onClick={position.dismissBanner}>
             知道了
           </button>
         </p>
       )}
 
-      <div
-        className={`reader__body${split.dragging ? ' reader__body--dragging' : ''}`}
-        ref={split.containerRef}
-      >
-        {drawerOpen && (
-          <aside
-            className="reader__drawer"
-            aria-label={panel === 'outline' ? '书签' : 'AI 助手'}
-          >
-            <button
-              type="button"
-              className="reader__drawer-close"
-              onClick={() => setDrawerOpen(false)}
-              aria-label="关闭侧栏"
-            >
-              ×
-            </button>
-            {panel === 'outline' ? (
-              <OutlinePanel pdf={pdf} onJump={jumpToPage} />
-            ) : (
-              <AssistantPanel
-                documentId={documentId}
-                onJumpToBlock={(blockId) => jumpToBlock(blockId)}
-              />
-            )}
-          </aside>
-        )}
-
-        <div
-          className={`reader__pdf${showTranslation ? ' reader__pdf--with-side' : ''}`}
-          ref={pdfPaneRef}
-          onScroll={handlePaneScroll}
-          style={showTranslation ? { width: split.size } : undefined}
-        >
-          {pdf ? (
-            Array.from({ length: pdf.numPages }, (_, index) => index + 1).map((pageNumber) => (
-              <PdfPage
-                key={pageNumber}
-                pdf={pdf}
-                pageNumber={pageNumber}
-                scale={scale}
-                blocks={pages.get(pageNumber) ?? []}
-                annotations={annotationsByPage.get(pageNumber) ?? EMPTY_ANNOTATIONS}
-                activeBlockId={activeBlockId}
-                hoveredBlockId={hoveredBlockId}
-                onHoverBlock={setHoveredBlockId}
-                onSelectBlock={setActiveBlockId}
-                onJumpToPage={jumpToPage}
-              />
-            ))
-          ) : (
-            <p className="page-state">PDF 加载中…</p>
-          )}
-        </div>
-
-        {showTranslation && (
-          <div
-            className="splitter splitter--vertical"
-            title="拖动调整宽度，双击复位"
-            aria-label="调整原文与译文的宽度比例"
-            {...split.handleProps}
-          />
-        )}
-
-        {showTranslation && (
-          <aside className="reader__side">
-            <TranslationPane
-              blocks={blocks}
-              activeBlockId={activeBlockId}
-              hoveredBlockId={hoveredBlockId}
-              translating={Boolean(isTranslating)}
-              onHoverBlock={setHoveredBlockId}
-              onSelectBlock={jumpToBlock}
-              onTranslateBlock={translateOneBlock}
-            />
-          </aside>
-        )}
-      </div>
+      <ReaderLayout
+        pdf={pdfPane}
+        left={leftOpen ? <OutlinePanel pdf={pdf} onJump={jumpToPage} /> : null}
+        right={right}
+        leftOpen={leftOpen}
+        rightOpen={rightIsAssistant || showTranslation}
+        onCloseLeft={() => setLeftOpen(false)}
+        onCloseRight={() => {
+          setRightOpen(false)
+          setShowTranslation(false)
+        }}
+        pdfRef={pdfPaneRef}
+        onPdfScroll={handlePaneScroll}
+      />
 
       {selection && (
         <SelectionPopover
@@ -568,84 +472,3 @@ const nextStep = (current: number): number =>
 
 const previousStep = (current: number): number =>
   Math.max(ZOOM_MIN, Math.round((current - ZOOM_STEP) * 100) / 100)
-
-/** "current / total" with an input that jumps to a typed page. */
-function PageJump({
-  current,
-  total,
-  onJump,
-}: {
-  current: number
-  total: number
-  onJump: (page: number) => void
-}) {
-  const [draft, setDraft] = useState('')
-  function commit() {
-    const value = Number(draft)
-    if (Number.isFinite(value) && value >= 1 && value <= total) onJump(value)
-    setDraft('')
-  }
-  return (
-    <form
-      className="reader__page-jump"
-      onSubmit={(event) => {
-        event.preventDefault()
-        commit()
-      }}
-    >
-      <input
-        type="text"
-        inputMode="numeric"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        placeholder={String(current)}
-        aria-label="跳到第几页"
-        size={3}
-      />
-      <span className="reader__page-jump-total">/ {total}</span>
-    </form>
-  )
-}
-
-/** Zoom with −/+, a percent input, and double-click to reset. */
-function ZoomControls({
-  scale,
-  onChange,
-}: {
-  scale: number
-  onChange: (next: number) => void
-}) {
-  const [draft, setDraft] = useState('')
-  function commit() {
-    const value = Number(draft)
-    if (Number.isFinite(value) && value > 0) {
-      const clamped = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, value / 100))
-      onChange(Math.round(clamped * 100) / 100)
-    }
-    setDraft('')
-  }
-  return (
-    <div className="reader__zoom" title="Ctrl/⌘ + 滚轮，或 Ctrl/⌘ 加 +/-/0">
-      <button type="button" aria-label="缩小" onClick={() => onChange(previousStep(scale))}>
-        −
-      </button>
-      <input
-        type="text"
-        inputMode="numeric"
-        className="reader__zoom-value"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => event.key === 'Enter' && (event.target as HTMLInputElement).blur()}
-        onDoubleClick={() => onChange(1)}
-        placeholder={`${Math.round(scale * 100)}%`}
-        aria-label="缩放百分比"
-        size={5}
-      />
-      <button type="button" aria-label="放大" onClick={() => onChange(nextStep(scale))}>
-        ＋
-      </button>
-    </div>
-  )
-}

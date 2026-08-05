@@ -87,6 +87,10 @@ docker compose down              # 加 -v 连数据卷一起删
 | Markdown 渲染 | `frontend/src/features/assistant/Markdown.tsx` |
 | 段落对位、坐标、选区逻辑 | `frontend/src/features/reader/alignment.ts` |
 | 同步高亮状态 | `frontend/src/features/reader/ReaderPage.tsx` |
+| 顶部工具栏（三段式布局） | `frontend/src/features/reader/ReaderToolbar.tsx` |
+| 三栏主体（左右独立可调） | `frontend/src/features/reader/ReaderLayout.tsx` |
+| 阅读位置保存与恢复 | `frontend/src/features/reader/useReadingPosition.ts` |
+| 引擎/页码/缩放控件 | `frontend/src/features/reader/ReaderControls.tsx` |
 | 右侧译文样式与占位 | `frontend/src/features/reader/TranslationPane.tsx` |
 | 划词弹窗 | `frontend/src/features/reader/SelectionPopover.tsx` |
 | 助手面板与流式渲染 | `frontend/src/features/assistant/AssistantPanel.tsx` |

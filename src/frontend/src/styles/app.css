@@ -368,14 +368,14 @@ blockquote {
    fast drag cannot start highlighting text or land on a paragraph. */
 .reader__body--dragging { cursor: col-resize; user-select: none; }
 .reader__body--dragging .reader__pdf,
-.reader__body--dragging .reader__side { pointer-events: none; }
+.reader__body--dragging .reader__drawer { pointer-events: none; }
 
-/* On narrow screens the two panes stack instead of squeezing. */
+/* On narrow screens the panes stack instead of squeezing. */
 @media (max-width: 900px) {
   .reader__body { flex-direction: column; }
   /* Stacked panes share the height evenly; an explicit width would break it. */
   .reader__pdf { width: 100% !important; flex: 1 1 auto; }
-  .reader__side { width: 100%; border-top: 1px solid var(--border); }
+  .reader__drawer { width: 100% !important; flex: 0 0 auto; max-height: 40vh; border-right: none; border-bottom: 1px solid var(--border); }
   .splitter--vertical { display: none; }
 }
 
@@ -843,9 +843,40 @@ blockquote {
   margin-bottom: 8px;
 }
 .reader__toolbar-cluster { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.reader__toolbar-cluster--left { flex: 1 1 auto; min-width: 0; }
-.reader__toolbar-cluster--center { flex: 0 0 auto; justify-content: center; }
-.reader__toolbar-cluster--right { flex: 0 0 auto; gap: 4px; }
+.reader__toolbar-cluster--left {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.reader__toolbar-cluster--center {
+  flex: 0 1 auto;
+  justify-content: center;
+}
+.reader__toolbar-cluster--right {
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+/* Engine picker: label sits on the same line as the select so 翻译全文 can
+   align with the select rather than the caption above it. */
+.reader__inline-field {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.reader__inline-field > select {
+  min-width: 160px;
+}
+
+/* The "翻译全文" button is the primary action; the rest are secondary. */
+.reader__primary {
+  /* Padded a bit heavier than the secondary buttons to read as a call to
+     action next to the engine picker. */
+  padding: 6px 14px;
+  font-weight: 500;
+}
 
 .reader__drawer {
   position: relative;
@@ -858,6 +889,13 @@ blockquote {
   min-height: 0;
   overflow: auto;
 }
+.reader__drawer--left { border-right: 1px solid var(--border); border-left: none; }
+.reader__drawer--right { border-right: none; border-left: 1px solid var(--border); }
+
+/* Drawer toggles in the toolbar get the same look as outline buttons; when
+   active the accent border shows the user the drawer is currently open. */
+.reader__drawer-toggle { padding: 4px 10px; font-size: 13px; }
+
 .reader__drawer-close {
   position: absolute;
   top: 6px;
