@@ -202,6 +202,64 @@ export function SettingsPage() {
 
         {settings.proxy && <p className="muted small">出网代理：{settings.proxy}</p>}
       </section>
+
+      <ChangePasswordCard />
     </div>
+  )
+}
+
+/** Change the logged-in account's password (verify the current one first). */
+function ChangePasswordCard() {
+  const [oldPw, setOldPw] = useState('')
+  const [newPw, setNewPw] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [status, setStatus] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (newPw.length < 6) return setError('新密码至少 6 位')
+    if (newPw !== confirm) return setError('两次输入的新密码不一致')
+    setBusy(true)
+    setStatus(null)
+    setError(null)
+    try {
+      await api.changePassword(oldPw, newPw)
+      setStatus('密码已修改')
+      setOldPw('')
+      setNewPw('')
+      setConfirm('')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '修改失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="settings__section">
+      <h2>修改密码</h2>
+      <p className="muted small">忘记密码时可通过邮箱找回（登录页「忘记密码」）。</p>
+      {status && <p className="success" role="status">{status}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <form onSubmit={submit}>
+        <label>
+          原密码
+          <input type="password" value={oldPw} onChange={(e) => setOldPw(e.target.value)} autoComplete="current-password" />
+        </label>
+        <label>
+          新密码
+          <input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" />
+        </label>
+        <label>
+          确认新密码
+          <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" />
+        </label>
+        <button type="submit" disabled={busy || !oldPw || !newPw || !confirm}>
+          {busy ? '提交中…' : '修改密码'}
+        </button>
+      </form>
+    </section>
   )
 }

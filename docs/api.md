@@ -71,6 +71,14 @@
 
 `204`，清除 Cookie。
 
+### `POST /api/auth/change-password`
+
+```json
+{ "old_password": "原密码", "new_password": "新密码" }
+```
+
+登录后修改当前账号密码。需校验原密码，错误返回 `401`；成功返回 `204`。忘记密码走邮箱找回。
+
 ### `POST /api/auth/forgot`
 
 ```json

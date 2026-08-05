@@ -66,6 +66,27 @@ async def test_session_cookie_is_httponly(api: httpx.AsyncClient):
     assert "samesite=lax" in cookie
 
 
+async def test_change_password_requires_old_password(api: httpx.AsyncClient):
+    await _register(api)
+    bad = await api.post(
+        "/api/auth/change-password",
+        json={"old_password": "wrongold", "new_password": "newpass123"},
+    )
+    assert bad.status_code == 401
+
+    ok = await api.post(
+        "/api/auth/change-password",
+        json={"old_password": "secret123", "new_password": "newpass123"},
+    )
+    assert ok.status_code == 204
+
+    # The new password logs in; the old one no longer does.
+    new_login = await api.post("/api/auth/login", json={"username": "u1", "password": "newpass123"})
+    assert new_login.status_code == 200
+    old_login = await api.post("/api/auth/login", json={"username": "u1", "password": "secret123"})
+    assert old_login.status_code == 401
+
+
 async def test_health_stays_public(api: httpx.AsyncClient):
     async with _fresh(api) as fresh:
         assert (await fresh.get("/api/health")).status_code == 200

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import auth, authcodes, emailing
 from app.config import get_settings
 from app.db import get_session
+from app.dependencies import CurrentUser
 from app.models import GlobalConfig, User
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -172,6 +173,24 @@ async def logout(response: Response) -> None:
     auth.clear_session_cookie(response)
 
 
+class ChangePasswordIn(BaseModel):
+    old_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=6, max_length=256)
+
+
+@router.post("/change-password", status_code=204)
+async def change_password(
+    payload: ChangePasswordIn,
+    user: CurrentUser = None,
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    """Change the logged-in account's password, verifying the current one first."""
+    if not auth.check_password(payload.old_password, user.password_hash):
+        raise HTTPException(status_code=401, detail="原密码不正确")
+    user.password_hash = auth.hash_password(payload.new_password)
+    await session.commit()
+
+
 @router.post("/forgot", status_code=204)
 async def forgot(payload: ResetRequestIn, session: AsyncSession = Depends(get_session)) -> None:
     """Email a password-reset link to the account bound to this address."""
@@ -183,10 +202,12 @@ async def forgot(payload: ResetRequestIn, session: AsyncSession = Depends(get_se
         # Never reveal which addresses have accounts; just pretend to send.
         return
     token = await authcodes.issue_reset(session, user.id)
+    origin = get_settings().public_origin
+    link = f"{origin}/reset?token={token}" if origin else token
     await emailing.send_mail(
         email,
         "【PDF 翻译阅读器】重置密码",
-        f"请用以下链接重置密码：{token}\n30 分钟内有效。",
+        f"请用以下链接重置密码：{link}\n30 分钟内有效。",
     )
 
 

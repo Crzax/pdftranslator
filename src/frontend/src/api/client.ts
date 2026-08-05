@@ -119,6 +119,12 @@ export const resetPassword = (token: string, password: string) =>
     body: JSON.stringify({ token, password }),
   })
 
+export const changePassword = (oldPassword: string, newPassword: string) =>
+  request<void>('/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+  })
+
 export const logout = () => request<void>('/auth/logout', { method: 'POST' })
 
 // --- admin ------------------------------------------------------------------
