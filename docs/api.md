@@ -105,7 +105,8 @@
 
 - `GET /api/admin/users` — 用户列表（含文档数）
 - `POST /api/admin/users` — 添加用户，`{ username, password, role? }`
-- `PATCH /api/admin/users/{id}` — `{ is_active?, role? }`，启停或改角色
+- `PATCH /api/admin/users/{id}` — `{ is_active?, role?, allow_global_ai? }`，
+  启停、改角色或授权/撤销「允许使用全局 AI 配置」
 - `DELETE /api/admin/users/{id}` — 删除用户及其文档
 
 ### 全局配置（注册开关 + AI 默认）
@@ -113,7 +114,10 @@
 - `GET /api/admin/config`
 - `PUT /api/admin/config` — 可改 `registration_open` 及 AI 默认字段
   （`ai_base_url` / `ai_api_key` / `ai_model` / `ai_auth_scheme` /
-  `ai_extra_headers`）。这些是管理员的全局回退，普通用户不继承。
+  `ai_extra_headers`）。
+
+被授权的用户（`allow_global_ai=true`）在「设置」页有 `use_global_ai` 开关；
+勾选后服务端解析到全局配置，但**全局配置的字段不会回显给该用户**。
 
 ---
 

@@ -128,6 +128,7 @@ export interface AdminUser {
   username: string
   role: 'admin' | 'user'
   is_active: boolean
+  allow_global_ai: boolean
   document_count: number
   created_at: string
 }
@@ -150,7 +151,7 @@ export const createAdminUser = (payload: { username: string; password: string; r
 
 export const updateAdminUser = (
   id: number,
-  patch: { is_active?: boolean; role?: string },
+  patch: { is_active?: boolean; role?: string; allow_global_ai?: boolean },
 ) => request<AdminUser>(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
 
 export const deleteAdminUser = (id: number) =>

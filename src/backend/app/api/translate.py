@@ -59,15 +59,22 @@ async def list_engines(user: CurrentUser = None):
 @router.get("/settings", response_model=SettingsOut)
 async def read_settings(user: CurrentUser = None, session: AsyncSession = Depends(get_session)):
     config = get_user_config()
+    # Admins always have access to the shared global config; regular users only
+    # when an admin granted it. Either way the opt-in must be on to actually use
+    # it, and its details must never be echoed back to anyone.
+    can_use_global = user.role == "admin" or user.allow_global_ai
+    using_global = can_use_global and user.use_global_ai
     return SettingsOut(
         default_engine=config.default_engine,
         default_target_lang=config.default_target_lang,
-        ai_base_url=config.ai_base_url,
-        ai_model=config.ai_model,
-        ai_key_set=bool(config.ai_api_key),
-        ai_extra_headers=config.ai_extra_headers_raw,
-        ai_auth_scheme=config.ai_auth_scheme,
+        ai_base_url="" if using_global else config.ai_base_url,
+        ai_model="" if using_global else config.ai_model,
+        ai_key_set=False if using_global else bool(config.ai_api_key),
+        ai_extra_headers="" if using_global else config.ai_extra_headers_raw,
+        ai_auth_scheme="bearer" if using_global else config.ai_auth_scheme,
         proxy=get_settings().proxy,
+        allow_global_ai=can_use_global,
+        use_global_ai=user.use_global_ai,
     )
 
 

@@ -167,6 +167,10 @@ async def _add_users_columns(conn) -> None:
         await conn.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(255) DEFAULT ''"))
     if "email_verified" not in cols:
         await conn.execute(text("ALTER TABLE users ADD COLUMN email_verified BOOLEAN DEFAULT 0"))
+    if "allow_global_ai" not in cols:
+        await conn.execute(text("ALTER TABLE users ADD COLUMN allow_global_ai BOOLEAN DEFAULT 0"))
+    if "use_global_ai" not in cols:
+        await conn.execute(text("ALTER TABLE users ADD COLUMN use_global_ai BOOLEAN DEFAULT 0"))
     # System accounts created by the legacy migration may have NULL timestamps.
     await conn.execute(
         text(

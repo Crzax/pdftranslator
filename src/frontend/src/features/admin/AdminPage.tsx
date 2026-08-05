@@ -93,7 +93,7 @@ export function AdminPage() {
             <tr>
               <th>用户名</th>
               <th>角色</th>
-              <th>文档</th>
+              <th>允许全局 AI</th>
               <th>状态</th>
               <th>操作</th>
             </tr>
@@ -103,7 +103,15 @@ export function AdminPage() {
               <tr key={u.id}>
                 <td>{u.username}</td>
                 <td>{u.role === 'admin' ? '管理员' : '普通用户'}</td>
-                <td>{u.document_count}</td>
+                <td>
+                  <input
+                    type="checkbox"
+                    checked={u.allow_global_ai}
+                    disabled={busy || u.role === 'admin'}
+                    onChange={(e) => void run(() => api.updateAdminUser(u.id, { allow_global_ai: e.target.checked }))}
+                    aria-label={`允许 ${u.username} 使用全局 AI`}
+                  />
+                </td>
                 <td>{u.is_active ? '正常' : '已停用'}</td>
                 <td>
                   <div className="admin__actions">
@@ -161,7 +169,7 @@ function RegistrationCard({
   )
 }
 
-/** Global AI defaults (admin-only fallback; regular users never inherit these). */
+/** Global AI config shared with users the admin has granted access to. */
 function GlobalAiCard({
   config,
   busy,
@@ -189,7 +197,8 @@ function GlobalAiCard({
     <section className="admin__section">
       <h2>全局 AI 配置</h2>
       <p className="muted small">
-        效果等同修改环境变量，保存即时生效。仅管理员使用；普通用户在「设置」页自行填写自己的接口。
+        管理员维护、保存即时生效。仅对「允许全局 AI」的用户可见并可用；被授权用户在「设置」页可
+        选择使用这份配置或自己的接口。全局配置的密钥等细节不会暴露给普通用户。
       </p>
 
       <div className="admin__ai-form">

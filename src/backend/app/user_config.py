@@ -3,12 +3,13 @@
 AI settings and engine defaults were once global (env + runtime.json). With
 multi-user they belong to the logged-in account, so they are stored on the User
 row and exposed here per-request. The env-backed `Settings` still supplies the
-immutable defaults and the proxy.
+immutable engine defaults and the proxy — but **no AI endpoint**.
 
-Isolation rule: regular users never inherit the shared AI endpoint — they must
-configure their own account. Only admins fall back to the administrator-edited
-global config, then to env. Engine defaults (free engines) are safe to inherit
-for everyone.
+Isolation rule: an account's AI endpoint comes from itself, or — only when an
+admin has granted it and the user opts in — from the shared global config. The
+global config's details are never exposed to the user; the settings UI only
+shows a "use global AI" toggle. Engine defaults (free engines) are safe to
+inherit for everyone.
 
 A contextvar is used instead of threading a config object through every call
 site. `asyncio.create_task` copies the current context, so background document
@@ -40,18 +41,23 @@ class UserConfig:
         return str(getattr(get_settings(), attr))
 
     def _ai_value(self, attr: str) -> str:
-        """AI fields: blank unless the user set them, or they are an admin."""
-        if self._user is not None:
-            own = getattr(self._user, attr)
-            if own:
-                return str(own)
-            is_admin = getattr(self._user, "role", "user") == "admin"
-            if is_admin and self._global is not None:
-                shared = getattr(self._global, attr)
-                if shared:
-                    return str(shared)
-            return ""
-        return str(getattr(get_settings(), attr))
+        """AI fields: the account's own value, else the shared global config —
+        but only when an admin granted it AND the user opted in. Never env."""
+        if self._user is None:
+            return ""  # no env AI fallback
+        own = getattr(self._user, attr)
+        if own:
+            return str(own)
+        # Admins always have access to the shared global config; regular users
+        # only after an admin grants it. Both still need the opt-in toggle on.
+        allowed = getattr(self._user, "role", "user") == "admin" or getattr(
+            self._user, "allow_global_ai", False
+        )
+        if allowed and getattr(self._user, "use_global_ai", False) and self._global is not None:
+            shared = getattr(self._global, attr)
+            if shared:
+                return str(shared)
+        return ""
 
     @property
     def default_engine(self) -> str:

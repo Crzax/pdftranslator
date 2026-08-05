@@ -137,6 +137,10 @@ export interface AppSettings {
   ai_extra_headers: string
   ai_auth_scheme: 'bearer' | 'none'
   proxy: string | null
+  /** Whether an admin granted this account the shared global AI config. */
+  allow_global_ai: boolean
+  /** Whether the account opts into the shared global AI config. */
+  use_global_ai: boolean
 }
 
 export interface SearchHit {

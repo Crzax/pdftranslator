@@ -19,10 +19,6 @@ services:
       DEFAULT_ENGINE: ${DEFAULT_ENGINE:-google}
       DEFAULT_TARGET_LANG: ${DEFAULT_TARGET_LANG:-zh-CN}
       TRANSLATE_CONCURRENCY: ${TRANSLATE_CONCURRENCY:-6}
-      AI_BASE_URL: ${AI_BASE_URL:-}
-      AI_API_KEY: ${AI_API_KEY:-}
-      AI_MODEL: ${AI_MODEL:-}
-      AI_TRANSLATE_MODEL: ${AI_TRANSLATE_MODEL:-}
       HTTP_PROXY: ${HTTP_PROXY:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -38,8 +34,6 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_NAME: ${SMTP_NAME:-}
-      AI_EXTRA_HEADERS: ${AI_EXTRA_HEADERS:-}
-      AI_AUTH_SCHEME: ${AI_AUTH_SCHEME:-bearer}
       # nginx is the only client, so it is also the only allowed origin.
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
     volumes:

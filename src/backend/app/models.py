@@ -56,8 +56,13 @@ class User(TimestampMixin, Base):
     email: Mapped[str] = mapped_column(String(255), default="")
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
 
-    # Per-user defaults & AI endpoint. Blank means "not configured"; admins fall
-    # back to the global config, regular users must fill these in themselves.
+    # Granting + choosing the shared global AI config. allow_global_ai is set by
+    # an admin; use_global_ai is the user's own toggle in the settings page.
+    allow_global_ai: Mapped[bool] = mapped_column(Boolean, default=False)
+    use_global_ai: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # Per-user defaults & AI endpoint. Blank means "not configured"; a user who
+    # is allowed to (and chooses to) use the shared global config falls back to it.
     default_engine: Mapped[str] = mapped_column(String(32), default="")
     default_target_lang: Mapped[str] = mapped_column(String(16), default="")
     ai_base_url: Mapped[str] = mapped_column(String(512), default="")

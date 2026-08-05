@@ -30,6 +30,7 @@ class AdminUserOut(BaseModel):
     username: str
     role: str
     is_active: bool
+    allow_global_ai: bool = False
     document_count: int = 0
     created_at: datetime | None
 
@@ -43,6 +44,7 @@ class UserCreateIn(BaseModel):
 class UserUpdateIn(BaseModel):
     is_active: bool | None = None
     role: str | None = Field(default=None, pattern="^(admin|user)$")
+    allow_global_ai: bool | None = None
 
 
 @router.get("/users", response_model=list[AdminUserOut])
@@ -65,6 +67,7 @@ async def list_users(
             "username": u.username,
             "role": u.role,
             "is_active": u.is_active,
+            "allow_global_ai": u.allow_global_ai,
             "document_count": counts.get(u.id, 0),
             "created_at": u.created_at,
         }
@@ -95,6 +98,7 @@ async def create_user(
         "username": new_user.username,
         "role": new_user.role,
         "is_active": new_user.is_active,
+        "allow_global_ai": new_user.allow_global_ai,
         "document_count": 0,
         "created_at": new_user.created_at,
     }
@@ -117,6 +121,10 @@ async def update_user(
         target.is_active = payload.is_active
     if payload.role is not None:
         target.role = payload.role
+    if payload.allow_global_ai is not None:
+        target.allow_global_ai = payload.allow_global_ai
+        if not target.allow_global_ai:
+            target.use_global_ai = False  # revoking the grant turns the opt-in off
     await session.commit()
     await session.refresh(target)
     return {
@@ -124,6 +132,7 @@ async def update_user(
         "username": target.username,
         "role": target.role,
         "is_active": target.is_active,
+        "allow_global_ai": target.allow_global_ai,
         "document_count": 0,
         "created_at": target.created_at,
     }

@@ -216,6 +216,10 @@ class SettingsOut(BaseModel):
     ai_extra_headers: str = ""
     ai_auth_scheme: str = "bearer"
     proxy: str | None = None
+    # Whether the admin granted this account the shared global AI config.
+    allow_global_ai: bool = False
+    # Whether the account currently opts into the shared global AI config.
+    use_global_ai: bool = False
 
 
 class SettingsUpdateIn(BaseModel):
@@ -226,3 +230,4 @@ class SettingsUpdateIn(BaseModel):
     ai_model: str | None = None
     ai_extra_headers: str | None = Field(default=None, max_length=4_000)
     ai_auth_scheme: str | None = Field(default=None, pattern="^(bearer|none)$")
+    use_global_ai: bool | None = None

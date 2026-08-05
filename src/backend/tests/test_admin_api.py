@@ -145,5 +145,77 @@ async def test_regular_user_does_not_inherit_global_ai(api: httpx.AsyncClient, m
             settings = (await user.get("/api/settings")).json()
             assert settings["ai_base_url"] == ""
             assert settings["ai_model"] == ""
+            assert settings["allow_global_ai"] is False
+    finally:
+        await admin.aclose()
+
+
+async def test_global_ai_grant_and_opt_in(api: httpx.AsyncClient, monkeypatch):
+    """Once granted and opted in, a user gets the global AI config; the global
+    config details themselves are never echoed back to the user."""
+
+    from app.db import SessionLocal
+    from app.models import User
+
+    admin = await _admin_client(api, monkeypatch)
+    try:
+        # Set up a shared global AI config.
+        await admin.put(
+            "/api/admin/config",
+            json={"ai_base_url": "https://global.example.com/v1", "ai_model": "global-model"},
+        )
+
+        # Create a user and grant them access to the global AI config.
+        created = await admin.post(
+            "/api/admin/users", json={"username": "granted", "password": "pass123456"}
+        )
+        user_id = created.json()["id"]
+        await admin.patch(f"/api/admin/users/{user_id}", json={"allow_global_ai": True})
+
+        # The user cannot yet see global details until they opt in.
+        async with _fresh(api) as user:
+            login = await user.post(
+                "/api/auth/login", json={"username": "granted", "password": "pass123456"}
+            )
+            assert login.status_code == 200
+            before = (await user.get("/api/settings")).json()
+            assert before["allow_global_ai"] is True
+            assert before["use_global_ai"] is False
+            assert before["ai_base_url"] == ""  # not opted in yet
+
+            # Opt in -> the account uses the global AI config internally, but its
+            # details are never echoed back to the user.
+            await user.put("/api/settings", json={"use_global_ai": True})
+            after = (await user.get("/api/settings")).json()
+            assert after["use_global_ai"] is True
+            assert after["ai_base_url"] == ""
+            assert after["ai_model"] == ""
+            assert after["ai_key_set"] is False
+            assert after["ai_extra_headers"] == ""
+
+            # The service path resolves the granted user to the global config.
+            from sqlalchemy import select as sa_select
+
+            from app.models import GlobalConfig
+            from app.user_config import UserConfig
+
+            async with SessionLocal() as s:
+                granted_user = await s.scalar(sa_select(User).where(User.username == "granted"))
+                global_cfg = await s.get(GlobalConfig, 1)
+            assert (
+                UserConfig(granted_user, global_cfg).ai_base_url == "https://global.example.com/v1"
+            )
+            assert UserConfig(granted_user, global_cfg).ai_model == "global-model"
+
+        # Revoking the grant flips the opt-in back off.
+        await admin.patch(f"/api/admin/users/{user_id}", json={"allow_global_ai": False})
+        async with _fresh(api) as user:
+            login = await user.post(
+                "/api/auth/login", json={"username": "granted", "password": "pass123456"}
+            )
+            settings = (await user.get("/api/settings")).json()
+            assert settings["allow_global_ai"] is False
+            assert settings["use_global_ai"] is False
+            assert settings["ai_base_url"] == ""
     finally:
         await admin.aclose()

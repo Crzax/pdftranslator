@@ -129,6 +129,18 @@ export function SettingsPage() {
           Ollama、vLLM 等。填写 base_url 与 api_key 后即可启用 AI 翻译与小助手。
         </p>
 
+        {settings.allow_global_ai && (
+          <label className="settings__switch">
+            <input
+              type="checkbox"
+              checked={settings.use_global_ai}
+              onChange={(event) => void save({ use_global_ai: event.target.checked })}
+            />
+            <span>使用管理员提供的全局 AI 配置</span>
+            {settings.use_global_ai && <em className="muted small">（当前使用全局配置，无需自行填写）</em>}
+          </label>
+        )}
+
         <form
           onSubmit={(event) => {
             event.preventDefault()
