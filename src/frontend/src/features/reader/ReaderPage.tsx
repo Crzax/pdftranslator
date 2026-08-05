@@ -14,6 +14,7 @@ import { AssistantPanel } from '@/features/assistant/AssistantPanel'
 import { findSourceBlock, groupByPage, sentenceAround, translationProgress } from './alignment'
 import { OutlinePanel } from './OutlinePanel'
 import { PdfPage } from './PdfPage'
+import type { AnnotationRect } from './PdfPage'
 import type { PDFDocumentProxy } from './pdfjs'
 import { loadDocument } from './pdfjs'
 import { SelectionPopover } from './SelectionPopover'
@@ -31,6 +32,9 @@ const ZOOM_STEP = 0.25
 const ZOOM_MIN = 0.5
 const ZOOM_MAX = 4
 type SidePanel = 'translation' | 'outline' | 'assistant'
+// A frozen empty list shared across pages that have no annotations, so the
+// annotation prop's referential identity stays stable and pages don't re-render.
+const EMPTY_ANNOTATIONS: AnnotationRect[] = []
 
 export function ReaderPage() {
   const { id } = useParams<{ id: string }>()
@@ -39,6 +43,7 @@ export function ReaderPage() {
   const [document, setDocument] = useState<DocumentDetail | null>(null)
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
   const [blocks, setBlocks] = useState<Block[]>([])
+  const [annotations, setAnnotations] = useState<api.Annotation[]>([])
   const [job, setJob] = useState<TranslateJob | null>(null)
   const [engines, setEngines] = useState<Engine[]>([])
   const [engine, setEngine] = useState<string>('')
@@ -63,6 +68,15 @@ export function ReaderPage() {
   const split = useSplitter({ storageKey: 'pdft:reader-split', initial: 56, min: 25, max: 80 })
 
   const pages = useMemo(() => groupByPage(blocks), [blocks])
+  const annotationsByPage = useMemo(() => {
+    const map = new Map<number, AnnotationRect[]>()
+    for (const a of annotations) {
+      const list = map.get(a.page) ?? []
+      list.push(a)
+      map.set(a.page, list)
+    }
+    return map
+  }, [annotations])
   const progress = useMemo(() => translationProgress(blocks), [blocks])
   const isTranslating = job?.status === 'queued' || job?.status === 'running'
 
@@ -97,6 +111,9 @@ export function ReaderPage() {
         const [loaded] = await Promise.all([
           loadDocument(api.documentFileUrl(documentId)),
           refreshBlocks(preferred),
+          api.listAnnotations(documentId).then((list) => {
+            if (!cancelled) setAnnotations(list)
+          }),
         ])
         if (cancelled) return
         setPdf(loaded)
@@ -277,6 +294,10 @@ export function ReaderPage() {
       visiblePageRef.current = target
     }
   }, [pdf])
+
+  const handleAnnotationSaved = useCallback((annotation: api.Annotation) => {
+    setAnnotations((current) => [...current, annotation])
+  }, [])
 
   async function startTranslation(force = false) {
     setError(null)
@@ -461,6 +482,7 @@ export function ReaderPage() {
                 pageNumber={pageNumber}
                 scale={scale}
                 blocks={pages.get(pageNumber) ?? []}
+                annotations={annotationsByPage.get(pageNumber) ?? EMPTY_ANNOTATIONS}
                 activeBlockId={activeBlockId}
                 hoveredBlockId={hoveredBlockId}
                 onHoverBlock={setHoveredBlockId}
@@ -503,9 +525,9 @@ export function ReaderPage() {
           selection={selection}
           documentId={documentId}
           context={selectionContext.context}
-          page={selectionContext.page}
           engine={engine || undefined}
           onClose={clearSelection}
+          onAnnotationSaved={handleAnnotationSaved}
         />
       )}
     </div>

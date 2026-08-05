@@ -1,10 +1,12 @@
 /**
- * The selection popover: translate a highlighted phrase, or look up a word and
- * save it to the vocabulary book.
+ * The selection popover: three actions on the selected phrase.
  *
- * Single words get the dictionary treatment (phonetics, definitions, examples);
- * longer selections get a plain translation. Anchored to the selection, flipped
- * above it when there is no room below.
+ * The popover starts as a small menu with three buttons:
+ *   - 高亮: save a highlight on this page rect
+ *   - 批注: open an inline note editor, save highlight + note
+ *   - 翻译: look up a single word or translate a phrase
+ *
+ * Anchored to the selection, flipped above it when there is no room below.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -19,69 +21,39 @@ interface SelectionPopoverProps {
   documentId: number
   /** Sentence the selection sits in, stored as vocabulary context. */
   context: string
-  page: number
   /** Engine picked in the reader toolbar, so selections match the full text. */
   engine?: string
   onClose: () => void
-  onSaved?: (word: string) => void
+  /** Called after a highlight/note is saved so the parent can re-render the overlay. */
+  onAnnotationSaved?: (annotation: api.Annotation) => void
 }
 
-const POPOVER_WIDTH = 380
-const POPOVER_MAX_HEIGHT = 420
-const GAP = 12
+const POPOVER_WIDTH = 360
+const POPOVER_MAX_HEIGHT = 360
+const GAP = 8
+
+type Mode = 'menu' | 'translating' | 'highlighted' | 'noted'
 
 export function SelectionPopover({
   selection,
   documentId,
   context,
-  page,
   engine,
   onClose,
-  onSaved,
+  onAnnotationSaved,
 }: SelectionPopoverProps) {
+  const [mode, setMode] = useState<Mode>('menu')
   const [translation, setTranslation] = useState<TranslateTextResult | null>(null)
   const [lookup, setLookup] = useState<Lookup | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [noteDraft, setNoteDraft] = useState('')
   const ref = useRef<HTMLDivElement>(null)
 
   const isWord = isWordSelection(selection.text)
+  const canAnnotate = selection.page != null && selection.pageRect != null
 
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    setError(null)
-    setTranslation(null)
-    setLookup(null)
-    setSaved(false)
-
-    async function run() {
-      try {
-        if (isWord) {
-          const result = await api.lookupWord(selection.text, context, engine)
-          if (!cancelled) {
-            setLookup(result)
-            setSaved(result.saved)
-          }
-        } else {
-          const result = await api.translateText({ text: selection.text, engine })
-          if (!cancelled) setTranslation(result)
-        }
-      } catch (cause) {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : '查询失败')
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-
-    void run()
-    return () => {
-      cancelled = true
-    }
-  }, [selection.text, context, engine, isWord])
-
-  // Dismiss on Escape or a click elsewhere, the usual popover contract.
+  // Dismiss on Escape or a click outside the popover.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') onClose()
@@ -97,7 +69,47 @@ export function SelectionPopover({
     }
   }, [onClose])
 
-  async function handleSave() {
+  async function saveHighlight(note = '') {
+    if (!canAnnotate) return
+    setError(null)
+    try {
+      const created = await api.createAnnotation(documentId, {
+        page: selection.page!,
+        kind: note ? 'note' : 'highlight',
+        x0: selection.pageRect!.x0,
+        y0: selection.pageRect!.y0,
+        x1: selection.pageRect!.x1,
+        y1: selection.pageRect!.y1,
+        text: selection.text,
+        note,
+      })
+      onAnnotationSaved?.(created)
+      setMode(note ? 'noted' : 'highlighted')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '保存失败')
+    }
+  }
+
+  async function runTranslate() {
+    setMode('translating')
+    setLoading(true)
+    setError(null)
+    try {
+      if (isWord) {
+        const result = await api.lookupWord(selection.text, context, engine)
+        setLookup(result)
+      } else {
+        const result = await api.translateText({ text: selection.text, engine })
+        setTranslation(result)
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '查询失败')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function saveWord() {
     try {
       await api.saveWord({
         word: selection.text.trim(),
@@ -106,12 +118,10 @@ export function SelectionPopover({
         definitions: lookup?.definitions ?? [],
         context,
         document_id: documentId,
-        page,
+        page: selection.page ?? 1,
       })
-      setSaved(true)
-      onSaved?.(selection.text.trim())
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '保存失败')
+      setError(cause instanceof Error ? cause.message : '保存到单词本失败')
     }
   }
 
@@ -121,63 +131,111 @@ export function SelectionPopover({
       className="selection-popover"
       style={popoverPosition(selection)}
       role="dialog"
-      aria-label="划词翻译"
+      aria-label="划词操作"
       data-testid="selection-popover"
     >
       <header className="selection-popover__header">
-        <div>
-          <strong className="selection-popover__word">{selection.text}</strong>
-          {lookup?.phonetic && <span className="selection-popover__phonetic">{lookup.phonetic}</span>}
-        </div>
+        <strong className="selection-popover__word" title={selection.text}>
+          {truncate(selection.text, 32)}
+        </strong>
         <button type="button" onClick={onClose} aria-label="关闭" className="icon-button">
           ×
         </button>
       </header>
 
       <div className="selection-popover__body">
-        {loading && <p className="muted">查询中…</p>}
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && <p className="error small" role="alert">{error}</p>}
 
-        {translation && <p className="selection-popover__translation">{translation.translated_text}</p>}
+        {mode === 'menu' && (
+          <div className="selection-popover__menu">
+            <button
+              type="button"
+              onClick={() => void saveHighlight('')}
+              disabled={!canAnnotate}
+              title={canAnnotate ? '保存为高亮' : '该选择不与某一页对应'}
+            >
+              高亮
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('noted')}
+              disabled={!canAnnotate}
+            >
+              批注
+            </button>
+            <button type="button" onClick={() => void runTranslate()}>
+              翻译
+            </button>
+          </div>
+        )}
 
-        {lookup && (
+        {mode === 'translating' && (
           <>
-            {lookup.translation && (
-              <p className="selection-popover__translation">{lookup.translation}</p>
-            )}
-            {lookup.definitions.length > 0 && (
-              <ol className="selection-popover__definitions">
-                {lookup.definitions.map((definition, index) => (
-                  <li key={index}>
-                    {definition.pos && <em className="pos">{definition.pos}</em>}
-                    <span>{definition.meaning}</span>
-                    {definition.examples.map((example) => (
-                      <blockquote key={example}>{example}</blockquote>
+            {loading && <p className="muted">查询中…</p>}
+            {translation && <p className="selection-popover__translation">{translation.translated_text}</p>}
+            {lookup && (
+              <>
+                {lookup.translation && (
+                  <p className="selection-popover__translation">{lookup.translation}</p>
+                )}
+                {lookup.definitions.length > 0 ? (
+                  <ol className="selection-popover__definitions">
+                    {lookup.definitions.map((definition, index) => (
+                      <li key={index}>
+                        {definition.pos && <em className="pos">{definition.pos}</em>}
+                        <span>{definition.meaning}</span>
+                      </li>
                     ))}
-                  </li>
-                ))}
-              </ol>
+                  </ol>
+                ) : (
+                  <p className="muted">词典无收录，仅显示机器翻译结果。</p>
+                )}
+              </>
             )}
-            {!loading && !lookup.definitions.length && (
-              <p className="muted">词典无收录，仅显示机器翻译结果。</p>
-            )}
+            <div className="selection-popover__menu">
+              <button type="button" onClick={() => void saveWord()}>
+                加入单词本
+              </button>
+            </div>
           </>
         )}
-      </div>
 
-      <footer className="selection-popover__footer">
-        <button type="button" onClick={handleSave} disabled={loading || saved}>
-          {saved ? '✓ 已在单词本' : '加入单词本'}
-        </button>
-        {(lookup?.source || translation?.engine) && (
-          <span className="muted small">
-            来源：{lookup?.source ?? translation?.engine}
-            {translation?.cached && '（缓存）'}
-          </span>
+        {mode === 'noted' && (
+          <form
+            className="selection-popover__form"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void saveHighlight(noteDraft.trim())
+            }}
+          >
+            <textarea
+              autoFocus
+              rows={3}
+              placeholder="写下你的批注…"
+              value={noteDraft}
+              onChange={(event) => setNoteDraft(event.target.value)}
+            />
+            <div className="selection-popover__menu">
+              <button type="button" onClick={() => setMode('menu')}>
+                取消
+              </button>
+              <button type="submit" disabled={!noteDraft.trim()}>
+                保存批注
+              </button>
+            </div>
+          </form>
         )}
-      </footer>
+
+        {(mode === 'highlighted' || mode === 'noted') && (
+          <p className="success small">{mode === 'noted' ? '✓ 批注已保存' : '✓ 已高亮'}</p>
+        )}
+      </div>
     </div>
   )
+}
+
+function truncate(text: string, max: number) {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }
 
 /** Place the popover under the selection, flipping up when it would overflow. */

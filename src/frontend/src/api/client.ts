@@ -125,6 +125,49 @@ export const changePassword = (oldPassword: string, newPassword: string) =>
     body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
   })
 
+// --- annotations (highlights and notes) -------------------------------------
+
+export interface Annotation {
+  id: number
+  page: number
+  kind: 'highlight' | 'note'
+  color: string
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  text: string
+  note: string
+  created_at: string
+  updated_at: string
+}
+
+export interface AnnotationIn {
+  page: number
+  kind: 'highlight' | 'note'
+  color?: string
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  text?: string
+  note?: string
+}
+
+export const listAnnotations = (documentId: number) =>
+  request<Annotation[]>(`/documents/${documentId}/annotations`)
+
+export const createAnnotation = (documentId: number, payload: AnnotationIn) =>
+  request<Annotation>(`/documents/${documentId}/annotations`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+
+export const deleteAnnotation = (documentId: number, annotationId: number) =>
+  request<void>(`/documents/${documentId}/annotations/${annotationId}`, {
+    method: 'DELETE',
+  })
+
 export const logout = () => request<void>('/auth/logout', { method: 'POST' })
 
 // --- admin ------------------------------------------------------------------

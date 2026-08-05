@@ -27,6 +27,19 @@ import { blockAtPoint, toOverlay } from './alignment'
 import type { PDFDocumentProxy } from './pdfjs'
 import { pdfjs } from './pdfjs'
 
+/** Slim shape the page overlay needs. Keeps the render loop off the API client. */
+export interface AnnotationRect {
+  id: number
+  kind: 'highlight' | 'note'
+  color: string
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  text: string
+  note: string
+}
+
 interface PdfPageProps {
   pdf: PDFDocumentProxy
   pageNumber: number
@@ -34,11 +47,23 @@ interface PdfPageProps {
   blocks: Block[]
   activeBlockId: number | null
   hoveredBlockId: number | null
+  annotations: AnnotationRect[]
   onHoverBlock: (blockId: number | null) => void
   onSelectBlock: (blockId: number) => void
 }
 
-// Render this far outside the viewport, so scrolling rarely meets a blank page.
+export interface AnnotationRect {
+  id: number
+  kind: 'highlight' | 'note'
+  color: string
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  text: string
+  note: string
+}
+
 const RENDER_MARGIN = '150% 0px'
 // Release a bitmap once it is this much further away, leaving a hysteresis band
 // so a page sitting near the boundary does not thrash between the two states.
@@ -54,6 +79,7 @@ export function PdfPage({
   blocks,
   activeBlockId,
   hoveredBlockId,
+  annotations,
   onHoverBlock,
   onSelectBlock,
 }: PdfPageProps) {
@@ -232,6 +258,20 @@ export function PdfPage({
               />
             )
           })}
+          {annotations.map((a) => (
+            <div
+              key={a.id}
+              className={`annotation annotation--${a.kind} annotation--${a.color}`}
+              style={{
+                left: `${a.x0 * 100}%`,
+                top: `${a.y0 * 100}%`,
+                width: `${(a.x1 - a.x0) * 100}%`,
+                height: `${(a.y1 - a.y0) * 100}%`,
+              }}
+              data-testid={`annotation-${a.id}`}
+              title={a.note || a.text}
+            />
+          ))}
         </div>
         <div
           ref={textLayerRef}

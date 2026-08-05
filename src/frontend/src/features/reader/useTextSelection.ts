@@ -16,6 +16,13 @@ export interface TextSelection {
   text: string
   /** Viewport coordinates of the selection's bounding box. */
   rect: { top: number; bottom: number; left: number; right: number }
+  /** 1-based page number that the selection sits in. */
+  page: number | null
+  /**
+   * Selection rect in page-local normalized coords (0..1 from page top-left).
+   * Page scale is irrelevant: same PDF, same page, same rect.
+   */
+  pageRect: { x0: number; y0: number; x1: number; y1: number } | null
 }
 
 // Grace period after release: the browser settles the selection asynchronously.
@@ -49,14 +56,35 @@ export function useTextSelection(
       const container = containerRef.current
       if (container && !container.contains(active.anchorNode)) return
 
-      const rect = active.getRangeAt(0).getBoundingClientRect()
+      const range = active.getRangeAt(0)
+      const rect = range.getBoundingClientRect()
       // A collapsed rect means the range is not laid out yet; ignore it rather
       // than anchoring the popover to the top-left corner.
       if (!rect.width && !rect.height) return
 
+      // Find the page the selection sits in (each page is data-testid="pdf-page-N")
+      // and normalize the rect so it survives zoom changes.
+      const pageElement = (active.anchorNode as HTMLElement | null)?.closest(
+        '[data-testid^="pdf-page-"]'
+      ) as HTMLElement | null
+      const pageRect = pageElement?.getBoundingClientRect()
+      const pageNumber = pageElement
+        ? Number(pageElement.getAttribute('data-testid')?.replace('pdf-page-', '')) || null
+        : null
+      const normalized = pageRect
+        ? {
+            x0: (rect.left - pageRect.left) / pageRect.width,
+            y0: (rect.top - pageRect.top) / pageRect.height,
+            x1: (rect.right - pageRect.left) / pageRect.width,
+            y1: (rect.bottom - pageRect.top) / pageRect.height,
+          }
+        : null
+
       setSelection({
         text,
         rect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
+        page: pageNumber,
+        pageRect: normalized,
       })
     }
 

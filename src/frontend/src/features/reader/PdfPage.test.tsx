@@ -67,6 +67,7 @@ const props = {
   blocks: [block()],
   activeBlockId: null,
   hoveredBlockId: null,
+  annotations: [],
   onHoverBlock: () => {},
   onSelectBlock: () => {},
 }

@@ -816,3 +816,29 @@ blockquote {
 .outline-panel__title--bold { flex: 1; font-size: 13px; font-weight: 600; }
 .outline-panel__page { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .outline-panel__empty { color: var(--text-muted); padding: 16px; font-size: 13px; }
+.annotation {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 2px;
+  mix-blend-mode: multiply;
+  background: rgba(250, 204, 21, 0.35);
+}
+.annotation--note { background: rgba(96, 165, 250, 0.28); }
+.annotation--yellow { background: rgba(250, 204, 21, 0.35); }
+.annotation--green { background: rgba(34, 197, 94, 0.30); }
+.annotation--blue { background: rgba(96, 165, 250, 0.28); }
+.annotation--red { background: rgba(239, 68, 68, 0.30); }
+.annotation--purple { background: rgba(168, 85, 247, 0.28); }
+
+.selection-popover__menu { display: flex; gap: 6px; flex-wrap: wrap; }
+.selection-popover__form textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  margin-bottom: 8px;
+}
