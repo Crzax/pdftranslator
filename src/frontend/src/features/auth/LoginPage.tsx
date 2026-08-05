@@ -26,7 +26,21 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [sendingCode, setSendingCode] = useState(false)
+  const [captchaA, setCaptchaA] = useState(0)
+  const [captchaB, setCaptchaB] = useState(0)
+  const [captchaAnswer, setCaptchaAnswer] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
+
+  /** A tiny human-check: solve "a + b". New question each time it is shown. */
+  function newCaptcha() {
+    setCaptchaA(1 + Math.floor(Math.random() * 9))
+    setCaptchaB(1 + Math.floor(Math.random() * 9))
+    setCaptchaAnswer('')
+  }
+
+  useEffect(() => {
+    newCaptcha()
+  }, [])
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -56,6 +70,11 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
     }
     if (mode === 'register' && (!email || !code)) {
       setError('请填写邮箱并输入验证码')
+      return
+    }
+    if (mode === 'register' && captchaAnswer !== String(captchaA + captchaB)) {
+      setError('人机验证答案不正确')
+      newCaptcha()
       return
     }
     if (mode === 'forgot' && !email) {
@@ -119,6 +138,7 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
                 onClick={() => {
                   setMode(m)
                   setError(null)
+                  if (m === 'register') newCaptcha()
                 }}
               >
                 {m === 'login' ? '登录' : '注册'}
@@ -155,6 +175,19 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
               <button type="button" className="login__code-btn" onClick={() => void sendCode()} disabled={!email || sendingCode}>
                 {sendingCode ? '发送中…' : '发送验证码'}
               </button>
+            </div>
+            <div className="login__code-row">
+              <input
+                className="login__input login__input--text login__input--code"
+                type="text"
+                value={captchaAnswer}
+                onChange={(e) => setCaptchaAnswer(e.target.value)}
+                placeholder="验证结果"
+                inputMode="numeric"
+                autoComplete="off"
+                aria-label="人机验证"
+              />
+              <span className="login__captcha">{captchaA} + {captchaB} = ?</span>
             </div>
           </>
         )}

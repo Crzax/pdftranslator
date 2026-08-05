@@ -127,6 +127,11 @@ async def register(
         ):
             raise HTTPException(status_code=400, detail="验证码无效或已过期")
 
+    email = payload.email.strip().lower()
+    # An email can be bound to only one account — keeps password-reset unambiguous.
+    if email and await session.scalar(select(User).where(User.email == email)):
+        raise HTTPException(status_code=409, detail="该邮箱已被注册")
+
     user = User(
         username=username,
         password_hash=auth.hash_password(payload.password),

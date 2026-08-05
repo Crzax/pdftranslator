@@ -78,6 +78,35 @@ async def test_register_without_smtp_needs_no_email(api: httpx.AsyncClient, monk
     assert resp.status_code == 201
 
 
+async def test_register_rejects_duplicate_email(api: httpx.AsyncClient, monkeypatch, smtp_env):
+    monkeypatch.setattr("app.api.auth.emailing.send_mail", _fake_send)
+    await api.post("/api/auth/request-code", json={"email": "dup@example.com"})
+    resp = await api.post(
+        "/api/auth/register",
+        json={
+            "username": "first",
+            "password": "secret123",
+            "email": "dup@example.com",
+            "code": _latest_code(),
+        },
+    )
+    assert resp.status_code == 201
+
+    # A second account may not bind the same email.
+    await api.post("/api/auth/request-code", json={"email": "dup@example.com"})
+    resp = await api.post(
+        "/api/auth/register",
+        json={
+            "username": "second",
+            "password": "secret123",
+            "email": "dup@example.com",
+            "code": _latest_code(),
+        },
+    )
+    assert resp.status_code == 409
+    assert "邮箱" in resp.json()["detail"]
+
+
 async def test_register_rejects_bad_code(api: httpx.AsyncClient, monkeypatch, smtp_env):
     monkeypatch.setattr("app.api.auth.emailing.send_mail", _fake_send)
     await api.post("/api/auth/request-code", json={"email": "x@example.com"})
