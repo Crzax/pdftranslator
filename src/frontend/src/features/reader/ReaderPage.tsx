@@ -12,6 +12,7 @@ import * as api from '@/api/client'
 import type { Block, DocumentDetail, Engine, TranslateJob } from '@/api/types'
 import { AssistantPanel } from '@/features/assistant/AssistantPanel'
 import { findSourceBlock, groupByPage, sentenceAround, translationProgress } from './alignment'
+import { OutlinePanel } from './OutlinePanel'
 import { PdfPage } from './PdfPage'
 import type { PDFDocumentProxy } from './pdfjs'
 import { loadDocument } from './pdfjs'
@@ -23,8 +24,13 @@ import { useTextSelection } from './useTextSelection'
 const JOB_POLL_MS = 1200
 // How often the reading position is written back.
 const PROGRESS_SAVE_MS = 3000
-const ZOOM_STEPS = [0.75, 1, 1.25, 1.5, 2]
-type SidePanel = 'translation' | 'assistant'
+// Zoom buttons step by this much; users can also type any value directly.
+const ZOOM_STEP = 0.25
+// Bounds for the zoom input. 25% is too coarse for large pages; 50% lets users
+// fit two pages side by side; 400% is the practical canvas budget.
+const ZOOM_MIN = 0.5
+const ZOOM_MAX = 4
+type SidePanel = 'translation' | 'outline' | 'assistant'
 
 export function ReaderPage() {
   const { id } = useParams<{ id: string }>()
@@ -42,6 +48,8 @@ export function ReaderPage() {
   const [activeBlockId, setActiveBlockId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  // Page currently in view; the input shows it and "jump" writes to it.
+  const [currentPage, setCurrentPage] = useState<number>(1)
 
   const pdfPaneRef = useRef<HTMLDivElement>(null)
   // Guards the one-shot scroll restore, and tracks the page currently in view.
@@ -163,26 +171,41 @@ export function ReaderPage() {
   // Jump to wherever reading stopped last time. The position was already being
   // saved, but nothing restored it, so every visit started from page one.
   //
-  // Runs once per document, after the pages exist in the DOM — a page only
-  // mounts once the PDF has loaded, so this waits for `pdf` rather than firing
-  // alongside the initial fetch.
+  // The DOM is built lazily as pdf.js paints each page; for a 1000-page PDF that
+  // takes a while, so a single setTimeout is unreliable. Poll for the target up
+  // to a few seconds and give up cleanly if the page is out of range.
   useEffect(() => {
     if (!pdf || !document || restoredRef.current) return
-    const page = document.last_read_page
-    if (page <= 1) {
+    const target = document.last_read_page
+    if (target <= 1) {
+      restoredRef.current = true
+      return
+    }
+    if (target > pdf.numPages) {
       restoredRef.current = true
       return
     }
 
-    // A frame or two after mount the target page has a real height to scroll to.
-    const timer = window.setTimeout(() => {
-      const target = window.document.querySelector(`[data-testid="pdf-page-${page}"]`)
-      if (target) {
-        target.scrollIntoView({ block: 'start' })
-        setRestoredPage(page)
+    const deadline = Date.now() + 3000
+    const poll = () => {
+      const element = window.document.querySelector(
+        `[data-testid="pdf-page-${target}"]`
+      )
+      if (element) {
+        element.scrollIntoView({ block: 'start' })
+        setRestoredPage(target)
+        setCurrentPage(target)
+        visiblePageRef.current = target
+        restoredRef.current = true
+        return
       }
-      restoredRef.current = true
-    }, 400)
+      if (Date.now() < deadline) {
+        window.setTimeout(poll, 100)
+      } else {
+        restoredRef.current = true
+      }
+    }
+    const timer = window.setTimeout(poll, 50)
     return () => window.clearTimeout(timer)
   }, [document, pdf])
 
@@ -236,8 +259,24 @@ export function ReaderPage() {
       const distance = Math.abs(rect.top + rect.height / 2 - middle)
       if (!closest || distance < closest.distance) closest = { page, distance }
     }
-    if (closest) visiblePageRef.current = closest.page
+    if (closest) {
+      visiblePageRef.current = closest.page
+      setCurrentPage(closest.page)
+    }
   }, [])
+
+  /** Scroll the requested page to the top of the PDF pane. */
+  const jumpToPage = useCallback((page: number) => {
+    const target = Math.max(1, Math.min(Math.round(page), pdf?.numPages ?? page))
+    const element = window.document.querySelector(
+      `[data-testid="pdf-page-${target}"]`
+    )
+    if (element) {
+      element.scrollIntoView({ block: 'start' })
+      setCurrentPage(target)
+      visiblePageRef.current = target
+    }
+  }, [pdf])
 
   async function startTranslation(force = false) {
     setError(null)
@@ -344,26 +383,15 @@ export function ReaderPage() {
             {progress.done}/{progress.total} 段
           </span>
 
-          <div className="reader__zoom" title="Ctrl/⌘ + 滚轮，或 Ctrl/⌘ 加 +/-/0">
-            <button
-              type="button"
-              aria-label="缩小"
-              onClick={() => setScale((s) => previousStep(s))}
-            >
-              −
-            </button>
-            <button
-              type="button"
-              className="reader__zoom-value"
-              aria-label="重置缩放"
-              onClick={() => setScale(1)}
-            >
-              {Math.round(scale * 100)}%
-            </button>
-            <button type="button" aria-label="放大" onClick={() => setScale((s) => nextStep(s))}>
-              ＋
-            </button>
-          </div>
+          {pdf && (
+            <PageJump
+              current={currentPage}
+              total={pdf.numPages}
+              onJump={jumpToPage}
+            />
+          )}
+
+          <ZoomControls scale={scale} onChange={setScale} />
 
           <div className="reader__tabs">
             <button
@@ -372,6 +400,13 @@ export function ReaderPage() {
               onClick={() => setPanel('translation')}
             >
               对照译文
+            </button>
+            <button
+              type="button"
+              className={panel === 'outline' ? 'active' : ''}
+              onClick={() => setPanel('outline')}
+            >
+              书签
             </button>
             <button
               type="button"
@@ -455,6 +490,8 @@ export function ReaderPage() {
               onSelectBlock={jumpToBlock}
               onTranslateBlock={translateOneBlock}
             />
+          ) : panel === 'outline' ? (
+            <OutlinePanel pdf={pdf} onJump={jumpToPage} />
           ) : (
             <AssistantPanel documentId={documentId} onJumpToBlock={(blockId) => jumpToBlock(blockId)} />
           )}
@@ -476,7 +513,88 @@ export function ReaderPage() {
 }
 
 const nextStep = (current: number): number =>
-  ZOOM_STEPS.find((step) => step > current) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1]!
+  Math.min(ZOOM_MAX, Math.round((current + ZOOM_STEP) * 100) / 100)
 
 const previousStep = (current: number): number =>
-  [...ZOOM_STEPS].reverse().find((step) => step < current) ?? ZOOM_STEPS[0]!
+  Math.max(ZOOM_MIN, Math.round((current - ZOOM_STEP) * 100) / 100)
+
+/** "current / total" with an input that jumps to a typed page. */
+function PageJump({
+  current,
+  total,
+  onJump,
+}: {
+  current: number
+  total: number
+  onJump: (page: number) => void
+}) {
+  const [draft, setDraft] = useState('')
+  function commit() {
+    const value = Number(draft)
+    if (Number.isFinite(value) && value >= 1 && value <= total) onJump(value)
+    setDraft('')
+  }
+  return (
+    <form
+      className="reader__page-jump"
+      onSubmit={(event) => {
+        event.preventDefault()
+        commit()
+      }}
+    >
+      <input
+        type="text"
+        inputMode="numeric"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        placeholder={String(current)}
+        aria-label="跳到第几页"
+        size={3}
+      />
+      <span className="reader__page-jump-total">/ {total}</span>
+    </form>
+  )
+}
+
+/** Zoom with −/+, a percent input, and double-click to reset. */
+function ZoomControls({
+  scale,
+  onChange,
+}: {
+  scale: number
+  onChange: (next: number) => void
+}) {
+  const [draft, setDraft] = useState('')
+  function commit() {
+    const value = Number(draft)
+    if (Number.isFinite(value) && value > 0) {
+      const clamped = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, value / 100))
+      onChange(Math.round(clamped * 100) / 100)
+    }
+    setDraft('')
+  }
+  return (
+    <div className="reader__zoom" title="Ctrl/⌘ + 滚轮，或 Ctrl/⌘ 加 +/-/0">
+      <button type="button" aria-label="缩小" onClick={() => onChange(previousStep(scale))}>
+        −
+      </button>
+      <input
+        type="text"
+        inputMode="numeric"
+        className="reader__zoom-value"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => event.key === 'Enter' && (event.target as HTMLInputElement).blur()}
+        onDoubleClick={() => onChange(1)}
+        placeholder={`${Math.round(scale * 100)}%`}
+        aria-label="缩放百分比"
+        size={5}
+      />
+      <button type="button" aria-label="放大" onClick={() => onChange(nextStep(scale))}>
+        ＋
+      </button>
+    </div>
+  )
+}
