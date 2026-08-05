@@ -81,7 +81,7 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     # Imported here so `create_app` stays the single wiring point.
-    from app.api import admin, assistant, documents, translate, vocabulary
+    from app.api import admin, annotations, assistant, documents, translate, vocabulary
     from app.api import auth as auth_router
 
     app.include_router(auth_router.router)
@@ -89,6 +89,7 @@ def create_app() -> FastAPI:
     app.include_router(documents.router)
     app.include_router(translate.router)
     app.include_router(vocabulary.router)
+    app.include_router(annotations.router)
     app.include_router(assistant.router)
 
     @app.get("/api/health", tags=["meta"])

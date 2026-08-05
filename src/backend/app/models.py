@@ -301,3 +301,37 @@ class ChatMessage(Base):
     # JSON string: page/block references backing the answer.
     citations: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class DocumentAnnotation(Base):
+    """A user highlight or note pinned to a page range in a document.
+
+    The selection's geometry is stored as the bounding rect of the page
+    (`x0`/`y0`/`x1`/`y1` in PDF user-space units, same scheme the parser uses).
+    The visible quote (`text`) is kept so we can re-render without re-parsing
+    the PDF even after the original page elements have been GC'd.
+    """
+
+    __tablename__ = "document_annotations"
+    __table_args__ = (Index("ix_annotations_doc_page", "document_id", "page"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), index=True
+    )
+    page: Mapped[int] = mapped_column(Integer)
+    # "highlight" or "note": same model because both sit on a page rect;
+    # a note carries a non-empty `note` text in addition to the highlight.
+    kind: Mapped[str] = mapped_column(String(16), default="highlight")
+    color: Mapped[str] = mapped_column(String(16), default="yellow")
+    x0: Mapped[float] = mapped_column(Float, default=0.0)
+    y0: Mapped[float] = mapped_column(Float, default=0.0)
+    x1: Mapped[float] = mapped_column(Float, default=0.0)
+    y1: Mapped[float] = mapped_column(Float, default=0.0)
+    text: Mapped[str] = mapped_column(Text, default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now
+    )
