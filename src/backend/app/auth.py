@@ -75,14 +75,17 @@ def request_user_id(request: Request) -> int | None:
 
 
 def set_session_cookie(response, token: str) -> None:
+    from app.config import get_settings
+
     response.set_cookie(
         COOKIE_NAME,
         token,
         max_age=SESSION_MAX_AGE,
         httponly=True,
         samesite="lax",
-        # Not marked Secure: many self-hosted deployments are plain HTTP, and a
-        # Secure cookie would silently never be stored there.
+        # Secure only when the public URL is https; on plain-HTTP self-hosting a
+        # Secure cookie would silently never be stored.
+        secure=get_settings().cookie_secure,
     )
 
 

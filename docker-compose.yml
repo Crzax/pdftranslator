@@ -34,6 +34,8 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_NAME: ${SMTP_NAME:-}
+      # Public origin (https://host) -> Secure cookie, email links, Host allowlist.
+      PUBLIC_URL: ${PUBLIC_URL:-}
       # nginx is the only client, so it is also the only allowed origin.
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
     volumes:

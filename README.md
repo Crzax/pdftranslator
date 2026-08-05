@@ -87,6 +87,7 @@ API 文档见 <http://localhost:8000/docs>。
 | `SMTP_USER` / `SMTP_PASS` | — | 发件账号（QQ 邮箱等需授权码） |
 | `SMTP_NAME` | — | 发件显示名 |
 | `WEB_PORT` | `8080` | 网页对外端口（compose） |
+| `PUBLIC_URL` | — | 站点公开地址（如 `https://reader.example.com`）；设置后用于邮件链接、Cookie Secure、Host 白名单 |
 | `HTTPS_PROXY` | — | 出网代理，国内访问 Google 时可能需要 |
 | `MAX_UPLOAD_MB` | `100` | 单文件上传上限，nginx 会自动跟随 |
 
@@ -107,6 +108,10 @@ API 文档见 <http://localhost:8000/docs>。
 可进入「管理」页管理用户（添加/删除/启停/授权全局 AI）、维护全局 AI 配置与注册开关。
 管理员自己也可像普通用户一样选择用全局配置还是自己的。关闭注册后，新用户无法自助注册，
 既有账号与管理员仍可登录。
+
+**HTTPS 安全**：设置 `PUBLIC_URL=https://你的域名` 后会自动开启三项防护——密码找回邮件
+链接指向该域名、会话 Cookie 加 `Secure` 标志（仅经 HTTPS 传输）、拒绝非该域名的
+Host 头（防 DNS rebinding）。
 
 ---
 

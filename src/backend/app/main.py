@@ -63,6 +63,23 @@ def create_app() -> FastAPI:
             return JSONResponse({"detail": "请先登录"}, status_code=401)
         return await call_next(request)
 
+    @app.middleware("http")
+    async def guard_host(request: Request, call_next):
+        """Reject a Host header that is not the configured public host.
+
+        Prevents DNS-rebinding and drive-by requests aimed at an internal host.
+        Only active when PUBLIC_URL is set. Loopback and the container's own name
+        are always allowed — they are only reachable from inside the stack
+        (nginx reverse proxy, health checks) and are not a rebinding vector.
+        """
+        allowed = get_settings().allowed_hosts
+        if allowed:
+            host = (request.headers.get("host") or "").strip().lower()
+            local = ("127.0.0.1", "localhost", "backend")
+            if host not in allowed and not host.startswith(local):
+                return JSONResponse({"detail": "禁止访问"}, status_code=403)
+        return await call_next(request)
+
     # Imported here so `create_app` stays the single wiring point.
     from app.api import admin, assistant, documents, translate, vocabulary
     from app.api import auth as auth_router

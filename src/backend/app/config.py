@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     # default so STARTTLS still works out of the box.
     smtp_tls_reject_unauth: bool = False
 
+    # Public origin of the site, e.g. https://reader.example.com. When set it is
+    # used to build absolute links in emails (password reset), to mark the
+    # session cookie Secure when it is https, and to allowlist the Host header.
+    public_url: str = ""
+
     cors_origins: str = "*"
     log_level: str = "INFO"
 
@@ -71,6 +76,26 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def public_origin(self) -> str:
+        """PUBLIC_URL with the trailing slash stripped, or '' when unset."""
+        return self.public_url.strip().rstrip("/")
+
+    @property
+    def cookie_secure(self) -> bool:
+        """Mark the session cookie Secure when serving over the public https URL."""
+        return self.public_origin.startswith("https://")
+
+    @property
+    def allowed_hosts(self) -> list[str]:
+        """Hosts accepted by the Host-header check (from PUBLIC_URL or empty)."""
+        if not self.public_origin:
+            return []
+        from urllib.parse import urlparse
+
+        netloc = urlparse(self.public_origin).netloc  # host[:port]
+        return [netloc]
 
     @property
     def proxy(self) -> str | None:
