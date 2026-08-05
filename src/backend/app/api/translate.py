@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import get_session
-from app.runtime_config import get_runtime_config
+from app.dependencies import CurrentUser
+from app.models import User
 from app.schemas import (
     EngineOut,
     SettingsOut,
@@ -17,12 +18,17 @@ from app.schemas import (
 )
 from app.services import translator
 from app.translation import TranslationError, describe_engines
+from app.user_config import get_user_config, set_user_config
 
 router = APIRouter(prefix="/api", tags=["translate"])
 
 
 @router.post("/translate", response_model=TranslateTextOut)
-async def translate_text(payload: TranslateTextIn, session: AsyncSession = Depends(get_session)):
+async def translate_text(
+    payload: TranslateTextIn,
+    user: CurrentUser = None,
+    session: AsyncSession = Depends(get_session),
+):
     """Translate a selected phrase or sentence."""
     try:
         text, engine, source, target, cached = await translator.translate_selection(
@@ -45,28 +51,41 @@ async def translate_text(payload: TranslateTextIn, session: AsyncSession = Depen
 
 
 @router.get("/engines", response_model=list[EngineOut])
-async def list_engines():
+async def list_engines(user: CurrentUser = None):
     """Engines with a live availability probe, for the settings page."""
     return [EngineOut(**item) for item in await describe_engines()]
 
 
 @router.get("/settings", response_model=SettingsOut)
-async def read_settings():
-    config = get_runtime_config()
+async def read_settings(user: CurrentUser = None, session: AsyncSession = Depends(get_session)):
+    config = get_user_config()
     return SettingsOut(
         default_engine=config.default_engine,
         default_target_lang=config.default_target_lang,
         ai_base_url=config.ai_base_url,
         ai_model=config.ai_model,
         ai_key_set=bool(config.ai_api_key),
-        ai_extra_headers=str(config.get("ai_extra_headers") or ""),
+        ai_extra_headers=config.ai_extra_headers_raw,
         ai_auth_scheme=config.ai_auth_scheme,
         proxy=get_settings().proxy,
     )
 
 
 @router.put("/settings", response_model=SettingsOut)
-async def update_settings(payload: SettingsUpdateIn):
-    """Persist runtime overrides. The API key is never echoed back."""
-    get_runtime_config().update(payload.model_dump(exclude_none=True))
-    return await read_settings()
+async def update_settings(
+    payload: SettingsUpdateIn,
+    user: CurrentUser = None,
+    session: AsyncSession = Depends(get_session),
+):
+    """Persist overrides on the current user's row. The API key is never echoed back."""
+    # Reload in this session (the dependency's user belongs to another session).
+    account = await session.get(User, user.id)
+    data = payload.model_dump(exclude_none=True)
+    for key, value in data.items():
+        if hasattr(account, key):
+            setattr(account, key, value)
+    await session.commit()
+    # Point the per-request config at the freshly-persisted account so the
+    # response and any later service call in this request see the new values.
+    set_user_config(account)
+    return await read_settings(user, session)

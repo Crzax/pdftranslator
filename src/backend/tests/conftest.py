@@ -103,7 +103,7 @@ def pdf_bytes(simple_pdf: Path) -> bytes:
 async def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Rebuild the app against a throwaway data directory.
 
-    Settings, the DB engine and the runtime config are all module-level
+    Settings, the DB engine and the session secret are all module-level
     singletons, so each test reimports them to get full isolation.
     """
     import importlib
@@ -117,10 +117,10 @@ async def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     config.get_settings.cache_clear()
 
     from app import db as db_module
-    from app import runtime_config
+    from app import user_config
 
     importlib.reload(db_module)
-    runtime_config._runtime = None
+    user_config._current.set(None)
 
     from app import models  # noqa: F401 — ensure metadata is registered
     from app.services import library, translator
@@ -141,15 +141,20 @@ async def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     yield main_module.create_app()
 
     config.get_settings.cache_clear()
-    runtime_config._runtime = None
+    user_config._current.set(None)
 
 
 @pytest.fixture
 async def api(app_env) -> AsyncIterator[httpx.AsyncClient]:
-    """An HTTP client wired to the app, with lifespan startup/shutdown run."""
+    """An HTTP client wired to the app, logged in as a test user."""
     from asgi_lifespan import LifespanManager
 
     async with LifespanManager(app_env) as manager:
         transport = httpx.ASGITransport(app=manager.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # A dotted host so httpx stores session cookies under the same origin.
+        async with httpx.AsyncClient(transport=transport, base_url="http://test.local") as client:
+            response = await client.post(
+                "/api/auth/register", json={"username": "tester", "password": "secret123"}
+            )
+            assert response.status_code == 201, response.text
             yield client

@@ -14,6 +14,7 @@ the PDF below is assembled by hand instead.
 from __future__ import annotations
 
 import argparse
+import http.cookiejar
 import json
 import sys
 import time
@@ -25,6 +26,9 @@ PARSE_TIMEOUT = 60
 # Total budget for the stack to come up. Bounded by wall clock rather than an
 # attempt count, so a hanging connect cannot stretch the wait indefinitely.
 HEALTH_TIMEOUT = 90
+
+# Auth is always on for this multi-user app; every /api call carries this jar.
+_OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
 # --- minimal PDF ------------------------------------------------------------
@@ -84,7 +88,7 @@ SAMPLE_PDF_LINES = [
 
 
 def get(url: str, timeout: int = TIMEOUT):
-    with urllib.request.urlopen(url, timeout=timeout) as response:
+    with _OPENER.open(url, timeout=timeout) as response:
         return json.load(response)
 
 
@@ -94,7 +98,7 @@ def post_json(url: str, payload: dict, timeout: int = TIMEOUT):
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _OPENER.open(request, timeout=timeout) as response:
         return json.load(response)
 
 
@@ -108,8 +112,20 @@ def post_pdf(url: str, content: bytes, filename: str = "smoke.pdf", timeout: int
     request = urllib.request.Request(
         url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _OPENER.open(request, timeout=timeout) as response:
         return json.load(response)
+
+
+def register(base: str) -> None:
+    """Create a throwaway user so subsequent calls carry a valid session."""
+    request = urllib.request.Request(
+        f"{base}/api/auth/register",
+        data=json.dumps({"username": "smoke", "password": "smokepw123"}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with _OPENER.open(request, timeout=TIMEOUT) as response:
+        check(response.status == 201, "用户注册失败")
+    step("已注册测试用户")
 
 
 def check(condition: bool, message: str) -> None:
@@ -157,6 +173,7 @@ def run(base: str) -> None:
     api = f"{base}/api"
 
     wait_for_health(base)
+    register(base)
 
     document = post_pdf(f"{api}/documents", build_pdf(SAMPLE_PDF_LINES))
     document_id = document["id"]

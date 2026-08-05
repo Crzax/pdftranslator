@@ -170,6 +170,7 @@ blockquote {
   text-align: center;
   letter-spacing: 2px;
 }
+.login__input--text { letter-spacing: normal; }
 .login__input[aria-invalid='true'] { border-color: var(--danger); }
 
 /* Fixed height so the card does not shift when the message appears. */
@@ -192,6 +193,16 @@ blockquote {
 }
 .login__submit:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
 .login__submit:disabled { background: var(--accent); border-color: var(--accent); }
+.login__toggle {
+  margin-top: 14px;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 13px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.login__toggle:hover { color: var(--accent); }
 
 /* --- library -------------------------------------------------------------- */
 

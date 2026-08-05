@@ -20,7 +20,7 @@ export function App() {
   const check = useCallback(async () => {
     try {
       const status = await api.getAuthStatus()
-      setGate(!status.required || status.authenticated ? 'open' : 'locked')
+      setGate(status.authenticated ? 'open' : 'locked')
     } catch {
       // If the status call itself fails the backend is unreachable; showing the
       // app is more useful than a login form nothing can satisfy.

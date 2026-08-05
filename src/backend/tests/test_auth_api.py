@@ -1,4 +1,4 @@
-"""Login and custom AI header tests."""
+"""Registration, login and per-user AI header tests."""
 
 from __future__ import annotations
 
@@ -7,105 +7,106 @@ import pytest
 import respx
 
 
-@pytest.fixture
-async def secured_api(tmp_path, monkeypatch):
-    """An app instance with a password configured."""
-    import importlib
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("APP_PASSWORD", "s3cret")
-    monkeypatch.setenv("AI_API_KEY", "")
-
-    from app import config
-
-    config.get_settings.cache_clear()
-    from app import db as db_module
-    from app import runtime_config
-
-    importlib.reload(db_module)
-    runtime_config._runtime = None
-    from app.services import library, translator
-
-    importlib.reload(library)
-    importlib.reload(translator)
-    from app import main as main_module
-
-    importlib.reload(main_module)
-
-    from asgi_lifespan import LifespanManager
-
-    async with LifespanManager(main_module.create_app()) as manager:
-        transport = httpx.ASGITransport(app=manager.app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client
-
-    config.get_settings.cache_clear()
-    runtime_config._runtime = None
+async def _register(api: httpx.AsyncClient, username: str = "u1", password: str = "secret123"):
+    return await api.post("/api/auth/register", json={"username": username, "password": password})
 
 
-# --- login flow ------------------------------------------------------------
+# --- auth flow -------------------------------------------------------------
 
 
-async def test_status_reports_that_login_is_required(secured_api: httpx.AsyncClient):
-    body = (await secured_api.get("/api/auth/status")).json()
-    assert body == {"required": True, "authenticated": False}
+def _fresh(api: httpx.AsyncClient) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=api._transport, base_url=api.base_url)
 
 
-async def test_api_is_blocked_before_login(secured_api: httpx.AsyncClient):
-    response = await secured_api.get("/api/documents")
-    assert response.status_code == 401
-    assert response.json()["detail"] == "请先登录"
+async def test_status_reports_unauthenticated_by_default(api: httpx.AsyncClient):
+    async with _fresh(api) as fresh:
+        body = (await fresh.get("/api/auth/status")).json()
+        assert body == {"required": True, "authenticated": False}
+        assert (await fresh.get("/api/documents")).status_code == 401
 
 
-async def test_health_stays_public_for_container_probes(secured_api: httpx.AsyncClient):
-    assert (await secured_api.get("/api/health")).status_code == 200
-
-
-async def test_wrong_password_is_rejected(secured_api: httpx.AsyncClient):
-    response = await secured_api.post("/api/auth/login", json={"password": "wrong"})
-    assert response.status_code == 401
-    assert "密码错误" in response.json()["detail"]
-    # A failed attempt must not hand out a session.
-    assert (await secured_api.get("/api/documents")).status_code == 401
-
-
-async def test_login_grants_access(secured_api: httpx.AsyncClient):
-    response = await secured_api.post("/api/auth/login", json={"password": "s3cret"})
-    assert response.status_code == 200
+async def test_register_creates_a_session(api: httpx.AsyncClient):
+    response = await _register(api)
+    assert response.status_code == 201
     assert response.json() == {"required": True, "authenticated": True}
-
-    # The cookie is stored by the client, so subsequent calls succeed.
-    assert (await secured_api.get("/api/documents")).status_code == 200
-    assert (await secured_api.get("/api/auth/status")).json()["authenticated"] is True
-
-
-async def test_session_cookie_is_httponly(secured_api: httpx.AsyncClient):
-    response = await secured_api.post("/api/auth/login", json={"password": "s3cret"})
-    cookie_header = response.headers["set-cookie"].lower()
-    assert "httponly" in cookie_header
-    assert "samesite=lax" in cookie_header
-    # The password must never appear in the cookie.
-    assert "s3cret" not in cookie_header
-
-
-async def test_logout_revokes_access(secured_api: httpx.AsyncClient):
-    await secured_api.post("/api/auth/login", json={"password": "s3cret"})
-    assert (await secured_api.post("/api/auth/logout")).status_code == 204
-    assert (await secured_api.get("/api/documents")).status_code == 401
-
-
-async def test_forged_cookie_is_rejected(secured_api: httpx.AsyncClient):
-    from app import auth
-
-    secured_api.cookies.set(auth.COOKIE_NAME, "9999999999:deadbeef")
-    assert (await secured_api.get("/api/documents")).status_code == 401
-
-
-async def test_login_is_not_required_when_no_password_is_set(api: httpx.AsyncClient):
-    """The default fixture configures no password, so the app stays open."""
-    body = (await api.get("/api/auth/status")).json()
-    assert body == {"required": False, "authenticated": True}
+    assert (await api.get("/api/auth/status")).json()["authenticated"] is True
     assert (await api.get("/api/documents")).status_code == 200
+
+
+async def test_duplicate_username_is_rejected(api: httpx.AsyncClient):
+    await _register(api, "dup")
+    response = await _register(api, "dup")
+    assert response.status_code == 409
+
+
+async def test_login_with_wrong_password_is_rejected(api: httpx.AsyncClient):
+    await _register(api)
+    async with _fresh(api) as fresh:
+        response = await fresh.post(
+            "/api/auth/login", json={"username": "u1", "password": "wrongpw"}
+        )
+        assert response.status_code == 401
+        assert (await fresh.get("/api/documents")).status_code == 401
+
+
+async def test_login_after_logout_restores_access(api: httpx.AsyncClient):
+    await _register(api)
+    assert (await api.post("/api/auth/logout")).status_code == 204
+    assert (await api.get("/api/documents")).status_code == 401
+
+    response = await api.post("/api/auth/login", json={"username": "u1", "password": "secret123"})
+    assert response.status_code == 200
+    assert (await api.get("/api/documents")).status_code == 200
+
+
+async def test_session_cookie_is_httponly(api: httpx.AsyncClient):
+    response = await _register(api)
+    cookie = response.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+    assert "samesite=lax" in cookie
+
+
+async def test_health_stays_public(api: httpx.AsyncClient):
+    async with _fresh(api) as fresh:
+        assert (await fresh.get("/api/health")).status_code == 200
+
+
+@pytest.mark.parametrize("payload", [{"username": ""}, {"password": "short"}, {"username": "a b"}])
+async def test_invalid_credentials_are_rejected(api: httpx.AsyncClient, payload: dict):
+    assert (await _register(api, **payload)).status_code in (400, 422)
+
+
+# --- per-user data isolation -----------------------------------------------
+
+
+async def test_documents_are_isolated_between_users(api: httpx.AsyncClient, pdf_bytes: bytes):
+    await api.post("/api/documents", files={"file": ("a.pdf", pdf_bytes, "application/pdf")})
+
+    # Second user has an empty library.
+    async with _fresh(api) as other:
+        await other.post("/api/auth/register", json={"username": "u2", "password": "secret123"})
+        assert (await other.get("/api/documents")).json() == []
+
+    assert len((await api.get("/api/documents")).json()) == 1
+
+
+async def test_vocabulary_is_isolated_between_users(api: httpx.AsyncClient):
+    await api.post("/api/vocabulary", json={"word": "attention"})
+
+    async with _fresh(api) as other:
+        await other.post("/api/auth/register", json={"username": "u3", "password": "secret123"})
+        assert (await other.get("/api/vocabulary")).json() == []
+
+    assert len((await api.get("/api/vocabulary")).json()) == 1
+
+
+async def test_settings_are_per_user(api: httpx.AsyncClient):
+    await api.put("/api/settings", json={"ai_model": "user-a-model"})
+    assert (await api.get("/api/settings")).json()["ai_model"] == "user-a-model"
+
+    async with _fresh(api) as other:
+        await other.post("/api/auth/register", json={"username": "u4", "password": "secret123"})
+        assert (await other.get("/api/settings")).json()["ai_model"] == "gpt-4o-mini"
 
 
 # --- custom AI headers -----------------------------------------------------
@@ -133,7 +134,6 @@ async def test_custom_headers_are_sent_and_bearer_can_be_omitted(api: httpx.Asyn
     assert body["translated_text"] == "译文"
 
     sent = route.calls.last.request.headers
-    # Both newline- and pipe-separated pairs must be parsed.
     assert sent["X-Trace-ID"] == "abc"
     assert sent["X-UIN"] == "crzaxchen"
     assert sent["X-Token"] == "tok123"
@@ -177,17 +177,12 @@ async def test_header_only_auth_counts_as_configured(api: httpx.AsyncClient):
 
 
 async def test_malformed_header_lines_are_ignored(api: httpx.AsyncClient):
-    await api.put(
-        "/api/settings",
-        json={
-            "ai_base_url": "http://gateway.example.com/v1/m",
-            "ai_auth_scheme": "none",
-            "ai_extra_headers": "no-colon-here\n\n  \nX-Good: yes\n: novalue\nX-Empty:",
-        },
-    )
-    from app.runtime_config import get_runtime_config
+    from types import SimpleNamespace
 
-    assert get_runtime_config().ai_extra_headers == {"X-Good": "yes"}
+    from app.user_config import UserConfig
+
+    raw = "no-colon-here\n\n  \nX-Good: yes\n: novalue\nX-Empty:"
+    assert UserConfig(SimpleNamespace(ai_extra_headers=raw)).ai_extra_headers == {"X-Good": "yes"}
 
 
 async def test_invalid_auth_scheme_is_rejected(api: httpx.AsyncClient):

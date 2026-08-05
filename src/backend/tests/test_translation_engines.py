@@ -234,18 +234,33 @@ async def test_bing_caches_the_token_across_calls(client):
 # --- AI engine -------------------------------------------------------------
 
 
-@pytest.fixture
-def ai_configured(monkeypatch, tmp_path):
-    from app import runtime_config
+class _MutableConfig:
+    """Mimics a User row for engine tests: attribute access + dict update."""
 
-    monkeypatch.setattr(runtime_config, "_runtime", None)
-    config = runtime_config.get_runtime_config()
-    config.update(
-        {"ai_base_url": "https://ai.example.com/v1", "ai_api_key": "k", "ai_model": "test-model"}
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+
+    def update(self, values: dict):
+        self.__dict__.update(values)
+
+
+@pytest.fixture
+def ai_configured():
+    from app import user_config
+
+    cfg = _MutableConfig(
+        default_engine="google",
+        default_target_lang="zh-CN",
+        ai_base_url="https://ai.example.com/v1",
+        ai_api_key="k",
+        ai_model="test-model",
+        ai_translate_model="",
+        ai_auth_scheme="bearer",
+        ai_extra_headers="",
     )
-    monkeypatch.setattr(runtime_config, "_runtime", config)
-    yield config
-    monkeypatch.setattr(runtime_config, "_runtime", None)
+    user_config._current.set(user_config.UserConfig(cfg))
+    yield cfg
+    user_config._current.set(None)
 
 
 def _ai_response(content: str):
@@ -303,22 +318,15 @@ async def test_ai_reports_auth_and_rate_limit_distinctly(client, ai_configured):
         await AIEngine(client).translate_one("x", "en", "zh-CN")
 
 
-async def test_ai_requires_configuration(client, monkeypatch, tmp_path):
-    from app import runtime_config
+async def test_ai_requires_configuration(client):
+    from app import user_config
 
-    monkeypatch.setattr(runtime_config, "_runtime", None)
-    config = runtime_config.get_runtime_config()
-    # Every credential source must be cleared explicitly: header-only auth also
-    # counts as configured, so leaving stale headers behind would mask this.
-    config.update({"ai_api_key": "", "ai_auth_scheme": "bearer", "ai_extra_headers": ""})
-    monkeypatch.setattr(runtime_config, "_runtime", config)
-
+    user_config._current.set(None)  # no user context → env defaults only (no key)
     engine = AIEngine(client)
     available, detail = await engine.availability()
     assert available is False and "api_key" in detail
     with pytest.raises(TranslationError, match="尚未配置"):
         await engine.translate_one("x", "en", "zh-CN")
-    monkeypatch.setattr(runtime_config, "_runtime", None)
 
 
 @respx.mock

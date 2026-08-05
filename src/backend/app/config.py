@@ -28,8 +28,9 @@ class Settings(BaseSettings):
     # should be sent at all.
     ai_auth_scheme: str = "bearer"  # "bearer" | "none"
 
-    # Shared password for the web UI. Empty disables authentication.
-    app_password: str = ""
+    # Secret used to sign session cookies. When unset, a value is generated and
+    # persisted in `DATA_DIR/secret.key` so sessions survive restarts.
+    auth_secret: str = ""
 
     http_proxy: str = ""
     https_proxy: str = ""

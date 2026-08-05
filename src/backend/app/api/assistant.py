@@ -10,6 +10,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.dependencies import CurrentUser
+from app.models import User
 from app.schemas import AskIn, ChatMessageOut, SummaryOut
 from app.services import assistant, library
 from app.services.retrieval import BM25Index
@@ -18,9 +20,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/documents/{document_id}/assistant", tags=["assistant"])
 
 
-async def _load(session: AsyncSession, document_id: int):
+async def _load(session: AsyncSession, document_id: int, user: User):
     try:
-        return await library.get_document(session, document_id)
+        return await library.get_document(session, user.id, document_id)
     except library.LibraryError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -30,6 +32,7 @@ async def get_summary(
     document_id: int,
     force: bool = False,
     cached_only: bool = False,
+    user: CurrentUser = None,
     session: AsyncSession = Depends(get_session),
 ):
     """Whole-document summary. Generated once, then served from cache.
@@ -37,7 +40,7 @@ async def get_summary(
     `cached_only=true` never calls the model — it lets the reader show an
     existing summary on open without spending tokens.
     """
-    document = await _load(session, document_id)
+    document = await _load(session, document_id, user)
     try:
         summary, model, cached = await assistant.build_summary(
             session, document, force, cached_only
@@ -51,6 +54,7 @@ async def get_summary(
 async def ask(
     document_id: int,
     payload: AskIn,
+    user: CurrentUser = None,
     session: AsyncSession = Depends(get_session),
 ):
     """Ask about the document. Streams the answer as server-sent events.
@@ -58,7 +62,7 @@ async def ask(
     Event payloads: `citations` (sources, sent first), `delta` (text chunks),
     `done` (full answer), `error`.
     """
-    document = await _load(session, document_id)
+    document = await _load(session, document_id, user)
 
     async def event_stream():
         try:
@@ -77,14 +81,18 @@ async def ask(
 
 
 @router.get("/history", response_model=list[ChatMessageOut])
-async def get_history(document_id: int, session: AsyncSession = Depends(get_session)):
-    await _load(session, document_id)
+async def get_history(
+    document_id: int, user: CurrentUser = None, session: AsyncSession = Depends(get_session)
+):
+    await _load(session, document_id, user)
     return [ChatMessageOut(**m) for m in await assistant.list_history(session, document_id)]
 
 
 @router.delete("/history", status_code=204)
-async def clear_history(document_id: int, session: AsyncSession = Depends(get_session)):
-    await _load(session, document_id)
+async def clear_history(
+    document_id: int, user: CurrentUser = None, session: AsyncSession = Depends(get_session)
+):
+    await _load(session, document_id, user)
     await assistant.clear_history(session, document_id)
 
 
@@ -93,10 +101,11 @@ async def search_passages(
     document_id: int,
     q: str,
     top_k: int = 8,
+    user: CurrentUser = None,
     session: AsyncSession = Depends(get_session),
 ):
     """Keyword search across the document — powers in-reader jump-to-paragraph."""
-    await _load(session, document_id)
+    await _load(session, document_id, user)
     passages = await assistant.load_passages(session, document_id)
     hits = BM25Index(passages).search(q, top_k)
     return [

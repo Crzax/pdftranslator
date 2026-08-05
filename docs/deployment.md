@@ -47,8 +47,8 @@ WEB_PORT=9000 docker compose up -d
 
 ```
 /data
-├── library.db      SQLite（文档、段落、译文、单词本、会话）
-├── runtime.json    界面里改过的设置（含 AI 密钥与自定义请求头）
+├── library.db      SQLite（用户、文档、段落、译文、单词本、会话、AI 配置）
+├── secret.key      会话签名密钥（AUTH_SECRET 为空时自动生成）
 └── uploads/        PDF 原文件，按内容哈希命名
 ```
 
@@ -70,7 +70,9 @@ docker compose exec -T backend tar xzf - -C /data < backup-2026-08-04.tar.gz
 docker compose restart backend
 ```
 
-`runtime.json` 含明文 API 密钥，备份文件请妥善保管。
+`library.db` 含每个账号的明文 API 密钥（存放在用户行），备份文件请妥善保管。
+若丢弃了 `/data`（例如 `docker compose down -v`），记得设回 `AUTH_SECRET`，
+否则既有会话全部失效。
 
 ### 迁移到另一台机器
 
@@ -131,11 +133,14 @@ npm run build          # 产物在 dist/
 
 ## 公网部署
 
-**先设置登录密码**。在 `.env` 里填 `APP_PASSWORD`，应用即启用登录页（会话为
-HttpOnly Cookie，改密码会吊销所有既有会话）。留空则完全不启用认证——那只适合
-可信内网。
+应用自带注册登录，认证**始终开启**，任何人访问都会先看到登录页。随机端口只能让
+服务不容易被人工发现，**挡不住扫描器**——但**注册是开放的**，任何能访问服务的
+人都能自助注册并占用配额。
 
-随机端口只能让服务不容易被人工发现，**挡不住扫描器**，不能替代密码。
+因此公网部署建议设好 `AUTH_SECRET`（会话持久）并把 `CORS_ORIGINS` 收紧到实际
+域名；若要限制谁能注册，需要在更上层（如反代 Basic 认证）加一道门槛。
+
+在此之上，若要 HTTPS 与更严格的隔离，再叠一层反代：
 
 在此之上，若要 HTTPS 与更严格的隔离，再叠一层反代：
 

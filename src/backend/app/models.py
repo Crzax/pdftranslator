@@ -4,6 +4,9 @@ Layout mirrors the four product areas:
   Document / Block / Translation  -> library + full-text translation
   VocabularyEntry                 -> word book
   ChatMessage / DocumentSummary   -> AI assistant
+
+Every user-owned row carries a `user_id`; sub-tables (Block, BlockTranslation,
+DocumentSummary, ChatMessage) scope through their Document.
 """
 
 from datetime import UTC, datetime
@@ -36,16 +39,41 @@ class TimestampMixin:
     )
 
 
+class User(TimestampMixin, Base):
+    """A registered account. Owns its documents, word book and AI config."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(128))
+
+    # Per-user defaults & AI endpoint; env Settings supply the fallbacks.
+    default_engine: Mapped[str] = mapped_column(String(32), default="google")
+    default_target_lang: Mapped[str] = mapped_column(String(16), default="zh-CN")
+    ai_base_url: Mapped[str] = mapped_column(String(512), default="")
+    ai_api_key: Mapped[str] = mapped_column(String(512), default="")
+    ai_model: Mapped[str] = mapped_column(String(128), default="gpt-4o-mini")
+    ai_translate_model: Mapped[str] = mapped_column(String(128), default="")
+    ai_extra_headers: Mapped[str] = mapped_column(Text, default="")
+    ai_auth_scheme: Mapped[str] = mapped_column(String(16), default="bearer")
+
+    documents: Mapped[list["Document"]] = relationship(back_populates="owner")
+    vocabulary: Mapped[list["VocabularyEntry"]] = relationship(back_populates="owner")
+
+
 class Document(TimestampMixin, Base):
     """A PDF in the library."""
 
     __tablename__ = "documents"
+    __table_args__ = (Index("ix_documents_user_sha", "user_id", "sha256"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(512))
     filename: Mapped[str] = mapped_column(String(512))
     # Path relative to settings.uploads_dir, keeping the DB portable across hosts.
-    stored_name: Mapped[str] = mapped_column(String(128), unique=True)
+    stored_name: Mapped[str] = mapped_column(String(128), index=True)
     file_size: Mapped[int] = mapped_column(Integer, default=0)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     page_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -69,6 +97,7 @@ class Document(TimestampMixin, Base):
     blocks: Mapped[list["Block"]] = relationship(
         back_populates="document", cascade="all, delete-orphan", passive_deletes=True
     )
+    owner: Mapped[User] = relationship(back_populates="documents")
 
     @property
     def block_count(self) -> int:
@@ -150,9 +179,10 @@ class VocabularyEntry(TimestampMixin, Base):
     """A saved word, with the sentence and document it was captured from."""
 
     __tablename__ = "vocabulary"
-    __table_args__ = (UniqueConstraint("word", name="uq_vocab_word"),)
+    __table_args__ = (UniqueConstraint("user_id", "word", name="uq_vocab_user_word"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     word: Mapped[str] = mapped_column(String(128), index=True)
     lemma: Mapped[str | None] = mapped_column(String(128), nullable=True)
     translation: Mapped[str] = mapped_column(Text, default="")
@@ -175,6 +205,8 @@ class VocabularyEntry(TimestampMixin, Base):
     last_reviewed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+    owner: Mapped[User] = relationship(back_populates="vocabulary")
 
 
 class DocumentSummary(Base):

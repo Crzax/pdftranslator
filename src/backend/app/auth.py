@@ -1,15 +1,8 @@
-"""Password login backed by a signed cookie.
+"""Per-user authentication: register, login, and a signed session cookie.
 
-Chosen over HTTP Basic auth because Basic can only ever show the browser's own
-credential dialog, which cannot be styled and has no clean way to log out.
-
-A single shared password (`APP_PASSWORD`) fits the single-user design: there are
-no user accounts to manage. When it is unset, authentication is disabled
-entirely, so a trusted local deployment needs no configuration.
-
-The cookie holds `issued_at:signature`, signed with HMAC-SHA256 over a secret
-derived from the password. Nothing is stored server-side, so restarts do not log
-anyone out, and changing the password invalidates every existing session.
+Sessions hold `user_id:issued_at:signature`, signed with HMAC-SHA256 over a
+secret persisted in `DATA_DIR/secret.key` (or `AUTH_SECRET`). Passwords are
+hashed with PBKDF2 so the DB never stores a usable credential.
 """
 
 from __future__ import annotations
@@ -25,51 +18,76 @@ COOKIE_NAME = "pdft_session"
 # Sessions last a week; long enough not to nag, short enough to bound a leak.
 SESSION_MAX_AGE = 7 * 24 * 3600
 
-# Paths reachable without a session: the login flow itself, plus health checks.
+# Paths reachable without a session: the auth flow itself, plus health checks.
 PUBLIC_PREFIXES = ("/api/auth/", "/api/health")
 
-
-def _secret(password: str) -> bytes:
-    """Derive the signing key from the password.
-
-    Rotating the password therefore invalidates all outstanding cookies, which
-    is the behaviour you want when revoking access.
-    """
-    return hashlib.sha256(f"pdftranslator:{password}".encode()).digest()
+_PBKDF2_ITERATIONS = 200_000
 
 
-def is_enabled(password: str) -> bool:
-    return bool(password)
+def _secret() -> bytes:
+    """The signing key. Loaded lazily so tests can point DATA_DIR elsewhere."""
+    from app.config import get_settings
+    from app.db import get_secret
+
+    return get_secret(get_settings().data_dir)
 
 
-def issue_token(password: str) -> str:
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode(), bytes.fromhex(salt), _PBKDF2_ITERATIONS
+    )
+    return f"{salt}${digest.hex()}"
+
+
+def check_password(supplied: str, stored: str) -> bool:
+    salt, _, digest = stored.partition("$")
+    expected = hashlib.pbkdf2_hmac(
+        "sha256", supplied.encode(), bytes.fromhex(salt), _PBKDF2_ITERATIONS
+    )
+    return hmac.compare_digest(expected.hex(), digest)
+
+
+def issue_token(user_id: int) -> str:
     issued_at = str(int(time.time()))
-    signature = hmac.new(_secret(password), issued_at.encode(), hashlib.sha256).hexdigest()
-    return f"{issued_at}:{signature}"
+    signed = hmac.new(_secret(), f"{user_id}:{issued_at}".encode(), hashlib.sha256).hexdigest()
+    return f"{user_id}:{issued_at}:{signed}"
 
 
-def verify_token(token: str | None, password: str) -> bool:
+def verify_token(token: str | None) -> int | None:
+    """Return the user id for a valid session token, else None."""
     if not token:
-        return False
-    issued_at, _, signature = token.partition(":")
-    if not issued_at.isdigit() or not signature:
-        return False
-
-    expected = hmac.new(_secret(password), issued_at.encode(), hashlib.sha256).hexdigest()
-    # compare_digest keeps the check constant-time against forged signatures.
+        return None
+    user_id, _, rest = token.partition(":")
+    issued_at, _, signature = rest.partition(":")
+    if not user_id.isdigit() or not issued_at.isdigit() or not signature:
+        return None
+    expected = hmac.new(_secret(), f"{user_id}:{issued_at}".encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, signature):
-        return False
-    return (time.time() - int(issued_at)) < SESSION_MAX_AGE
+        return None
+    if (time.time() - int(issued_at)) >= SESSION_MAX_AGE:
+        return None
+    return int(user_id)
 
 
-def check_password(supplied: str, expected: str) -> bool:
-    return hmac.compare_digest(supplied.encode(), expected.encode())
+def request_user_id(request: Request) -> int | None:
+    return verify_token(request.cookies.get(COOKIE_NAME))
 
 
-def request_is_authenticated(request: Request, password: str) -> bool:
-    if not is_enabled(password):
-        return True
-    return verify_token(request.cookies.get(COOKIE_NAME), password)
+def set_session_cookie(response, token: str) -> None:
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        # Not marked Secure: many self-hosted deployments are plain HTTP, and a
+        # Secure cookie would silently never be stored there.
+    )
+
+
+def clear_session_cookie(response) -> None:
+    response.delete_cookie(COOKIE_NAME, httponly=True, samesite="lax")
 
 
 def new_csrf_token() -> str:

@@ -16,9 +16,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Block, BlockTranslation, ChatMessage, Document, DocumentSummary
-from app.runtime_config import get_runtime_config
 from app.services.retrieval import BM25Index, Passage, ScoredPassage
 from app.translation import TranslationError, get_ai_client
+from app.user_config import get_user_config
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class AssistantError(RuntimeError):
 
 async def load_passages(session: AsyncSession, document_id: int) -> list[Passage]:
     """All paragraphs of a document, paired with translations when available."""
-    config = get_runtime_config()
+    config = get_user_config()
     rows = (
         await session.execute(
             select(Block, BlockTranslation.text)
@@ -140,7 +140,7 @@ async def build_summary(
     if not summary.strip():
         raise AssistantError("AI 返回了空摘要，请稍后重试")
 
-    model = get_runtime_config().ai_model
+    model = get_user_config().ai_model
     if cached is None:
         session.add(DocumentSummary(document_id=document.id, summary=summary, model=model))
     else:

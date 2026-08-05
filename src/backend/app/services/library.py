@@ -37,10 +37,13 @@ def document_path(document: Document) -> Path:
     return get_settings().uploads_dir / document.stored_name
 
 
-async def import_pdf(session: AsyncSession, filename: str, content: bytes) -> Document:
-    """Store a PDF and register it in the library.
+async def import_pdf(
+    session: AsyncSession, user_id: int, filename: str, content: bytes
+) -> Document:
+    """Store a PDF and register it in the user's library.
 
-    Returns the existing document when the same bytes were imported before.
+    Returns the existing document when this user imported the same bytes before.
+    The underlying file is content-addressed and shared across users.
 
     Raises:
         LibraryError: the payload is empty, too large, or not a PDF.
@@ -55,7 +58,9 @@ async def import_pdf(session: AsyncSession, filename: str, content: bytes) -> Do
         raise LibraryError("仅支持 PDF 文件")
 
     digest = hashlib.sha256(content).hexdigest()
-    existing = await session.scalar(select(Document).where(Document.sha256 == digest))
+    existing = await session.scalar(
+        select(Document).where(Document.user_id == user_id, Document.sha256 == digest)
+    )
     if existing is not None:
         logger.info("文档已存在，复用 id=%s", existing.id)
         return existing
@@ -71,6 +76,7 @@ async def import_pdf(session: AsyncSession, filename: str, content: bytes) -> Do
         await asyncio.to_thread(tmp.replace, target)
 
     document = Document(
+        user_id=user_id,
         title=_title_from_filename(filename),
         filename=filename,
         stored_name=stored_name,
@@ -136,16 +142,20 @@ async def parse_document(document_id: int) -> None:
         logger.info("文档 %s 解析完成，%d 个段落", document_id, len(parsed.blocks))
 
 
-async def get_document(session: AsyncSession, document_id: int) -> Document:
+async def get_document(session: AsyncSession, user_id: int, document_id: int) -> Document:
     document = await session.get(Document, document_id)
-    if document is None:
+    if document is None or document.user_id != user_id:
         raise LibraryError("文档不存在")
     return document
 
 
-async def list_documents(session: AsyncSession, query: str | None = None) -> list[Document]:
-    statement = select(Document).order_by(
-        Document.last_opened_at.desc().nullslast(), Document.created_at.desc()
+async def list_documents(
+    session: AsyncSession, user_id: int, query: str | None = None
+) -> list[Document]:
+    statement = (
+        select(Document)
+        .where(Document.user_id == user_id)
+        .order_by(Document.last_opened_at.desc().nullslast(), Document.created_at.desc())
     )
     if query:
         pattern = f"%{query.strip()}%"
@@ -153,7 +163,9 @@ async def list_documents(session: AsyncSession, query: str | None = None) -> lis
     return list((await session.scalars(statement)).all())
 
 
-async def block_total(session: AsyncSession, document_id: int) -> int:
+async def block_total(session: AsyncSession, user_id: int, document_id: int) -> int:
+    """Block count, but only when the document belongs to the user."""
+    await get_document(session, user_id, document_id)
     return (
         await session.scalar(
             select(func.count()).select_from(Block).where(Block.document_id == document_id)
@@ -161,9 +173,9 @@ async def block_total(session: AsyncSession, document_id: int) -> int:
     ) or 0
 
 
-async def delete_document(session: AsyncSession, document_id: int) -> None:
+async def delete_document(session: AsyncSession, user_id: int, document_id: int) -> None:
     """Remove a document, its blocks and its stored file."""
-    document = await get_document(session, document_id)
+    document = await get_document(session, user_id, document_id)
     path = document_path(document)
     await session.delete(document)
     await session.commit()

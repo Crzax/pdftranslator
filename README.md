@@ -23,7 +23,8 @@
 原文与译文、摘要与对话之间的分隔条都可拖动调整占比，比例会被记住（双击复位）。
 界面亮暗双主题，窄屏自动上下堆叠。
 
-**访问控制**：设置 `APP_PASSWORD` 即启用登录页；留空则完全不启用认证（仅适合内网）。
+**多用户**：注册即开账号，登录后可配置自己的 AI 接口（base_url / 密钥 / 模型均按账号隔离）；
+文档、单词本与会话数据同样按账号隔离，互不可见。
 
 ---
 
@@ -78,17 +79,17 @@ API 文档见 <http://localhost:8000/docs>。
 | `AI_MODEL` | `gpt-4o-mini` | 使用的模型名 |
 | `AI_AUTH_SCHEME` | `bearer` | 置为 `none` 则不发送 `Authorization`，改用自定义请求头 |
 | `AI_EXTRA_HEADERS` | — | 自定义请求头，`名称: 值`，多个用 `|` 分隔 |
-| `APP_PASSWORD` | — | 登录密码；留空表示不启用认证 |
+| `AUTH_SECRET` | — | 会话签名密钥；留空则自动生成并存入 `DATA_DIR/secret.key` |
 | `WEB_PORT` | `8080` | 网页对外端口（compose） |
 | `HTTPS_PROXY` | — | 出网代理，国内访问 Google 时可能需要 |
 | `MAX_UPLOAD_MB` | `100` | 单文件上传上限，nginx 会自动跟随 |
 
-**AI 接口兼容性**：任何暴露 `/chat/completions` 的服务都可以，包括 OpenAI、NVIDIA NIM、DeepSeek、Moonshot、SiliconFlow、以及本地的 Ollama / vLLM。填 `base_url` + `api_key` 即可启用 AI 翻译与小助手；不填则免费引擎照常工作，仅 AI 功能不可用。
+**AI 接口兼容性**：任何暴露 `/chat/completions` 的服务都可以，包括 OpenAI、NVIDIA NIM、DeepSeek、Moonshot、SiliconFlow、以及本地的 Ollama / vLLM。每个账号在「设置」页填写自己的 `base_url` + `api_key` 即可启用 AI 翻译与小助手；不填则免费引擎照常工作，仅 AI 功能不可用。
 
 若对接的是**只认自定义请求头**的内部网关，把鉴权方式设为「仅自定义请求头」，
 并按 `名称: 值` 逐行填写请求头即可（设置页可直接操作）。
 
-密钥只写不读——保存后接口永不回显，界面只显示「已配置」。
+AI 配置按账号隔离：A 用户设置的接口与密钥不会影响 B 用户。密钥只写不读——保存后接口永不回显，界面只显示「已配置」。
 
 ---
 
@@ -136,10 +137,10 @@ API 文档见 <http://localhost:8000/docs>。
 ## 测试
 
 ```bash
-# 后端：180 个测试
+# 后端：184 个测试
 cd src/backend && pytest -q && ruff check app tests
 
-# 前端：119 个测试
+# 前端：124 个测试
 cd src/frontend && npm test && npm run typecheck && npm run lint
 ```
 
@@ -177,7 +178,7 @@ CI 在每次 push 与 PR 上运行后端检查、前端检查、双镜像构建�
 
 - **扫描版 PDF 无法翻译**。解析依赖 PDF 内嵌文字，纯图片扫描件提取不到文本，需要 OCR（暂未集成）。
 - **免费引擎不保证稳定**。Google 与必应用的是网页版接口，可能因限流临时失败；设置页的「重新检测」会显示各引擎实时可用性，失败时可切换引擎或配置代理。
-- **单用户设计**。无登录与数据隔离，适合个人部署；公网暴露请自行加反代鉴权。
+- **注册完全开放**。任何能访问服务的人都能注册新账号；如需限制访问，请在更上层（如反代 Basic 认证）加以控制。
 
 ---
 

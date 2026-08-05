@@ -15,13 +15,15 @@
 
 ---
 
-## 登录
+## 登录与注册
 
-仅在设置了 `APP_PASSWORD` 时生效。未设置时 `/api/auth/status` 会返回
-`required: false`，前端跳过登录页，所有接口直接可用。
+多用户应用，认证**始终开启**：未登录时所有 `/api/*` 返回 `401`
+（`detail: "请先登录"`），前端显示登录页。两个例外：`/api/auth/*`（登录注册
+本身）与 `/api/health`（容器健康检查）。
 
-会话保存在 HttpOnly Cookie 中，签名密钥由密码派生 —— 因此**改密码即吊销所有
-会话**，而服务重启不会让人掉线（不存服务端状态）。
+会话保存在 HttpOnly Cookie 中，签名密钥为 `AUTH_SECRET`（未设置时自动生成并
+存入 `DATA_DIR/secret.key`），因此**服务重启不会掉线**。密码以 PBKDF2 哈希
+存储，数据库不落明文。
 
 ### `GET /api/auth/status`
 
@@ -29,23 +31,33 @@
 { "required": true, "authenticated": false }
 ```
 
+### `POST /api/auth/register`
+
+```json
+{ "username": "alice", "password": "你的密码" }
+```
+
+创建账号并直接下发会话 Cookie，返回 `201`。用户名须为字母数字及 `_.-`，
+密码至少 6 位；用户名已占用返回 `409`。
+
 ### `POST /api/auth/login`
 
 ```json
-{ "password": "你的密码" }
+{ "username": "alice", "password": "你的密码" }
 ```
 
-成功返回 `200` 并下发 Cookie；密码错误返回 `401`（`detail: "密码错误"`）；
-空密码返回 `422`。
+成功返回 `200` 并下发 Cookie；用户名或密码错误返回 `401`
+（`detail: "用户名或密码错误"`）。
 
 ### `POST /api/auth/logout`
 
 `204`，清除 Cookie。
 
-### 认证范围
+### 数据与配置隔离
 
-启用后 `/api/*` 全部需要有效会话，未登录返回 `401`（`detail: "请先登录"`）。
-两个例外：`/api/auth/*`（否则无法登录）与 `/api/health`（容器健康检查）。
+文档、单词本、AI 助手会话、以及「设置」页的 AI 配置（base_url / 密钥 / 模型 /
+请求头）全部按账号隔离。A 用户的文档与配置对 B 用户不可见；`PUT /api/settings`
+只改当前登录账号的配置。
 
 ---
 
@@ -261,7 +273,7 @@ curl -F "file=@paper.pdf" http://localhost:8080/api/documents
 }
 ```
 
-`PUT` 接受上述字段的任意子集，外加只写的 `ai_api_key`。**密钥永不回显**，只通过 `ai_key_set` 反映是否已配置。改动落盘到 `DATA_DIR/runtime.json`，立即生效、无需重启。
+`PUT` 接受上述字段的任意子集，外加只写的 `ai_api_key`。**密钥永不回显**，只通过 `ai_key_set` 反映是否已配置。改动只写入当前登录账号，立即生效、无需重启。
 
 **对接自定义鉴权的网关**：部分内部网关不用 Bearer Token，而要求若干自定义
 请求头。此时把 `ai_auth_scheme` 设为 `"none"`（不再发送 `Authorization`），

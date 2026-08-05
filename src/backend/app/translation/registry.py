@@ -9,10 +9,10 @@ from __future__ import annotations
 import httpx
 
 from app.config import get_settings
-from app.runtime_config import get_runtime_config
 from app.translation.ai import AIClient, AIEngine
 from app.translation.base import TranslationEngine, TranslationError
 from app.translation.free import BingFreeEngine, GoogleFreeEngine, MyMemoryEngine
+from app.user_config import get_user_config
 
 _ENGINE_CLASSES: tuple[type[TranslationEngine], ...] = (
     GoogleFreeEngine,
@@ -23,7 +23,6 @@ _ENGINE_CLASSES: tuple[type[TranslationEngine], ...] = (
 
 _client: httpx.AsyncClient | None = None
 _engines: dict[str, TranslationEngine] = {}
-_ai_client: AIClient | None = None
 
 
 def _build_client() -> httpx.AsyncClient:
@@ -37,17 +36,16 @@ def _build_client() -> httpx.AsyncClient:
 
 
 async def startup() -> None:
-    global _client, _engines, _ai_client
+    global _client, _engines
     _client = _build_client()
     _engines = {cls.name: cls(_client) for cls in _ENGINE_CLASSES}
-    _ai_client = AIClient(_client)
 
 
 async def shutdown() -> None:
-    global _client, _engines, _ai_client
+    global _client, _engines
     if _client is not None:
         await _client.aclose()
-    _client, _engines, _ai_client = None, {}, None
+    _client, _engines = None, {}
 
 
 def engine_names() -> list[str]:
@@ -55,12 +53,12 @@ def engine_names() -> list[str]:
 
 
 def get_engine(name: str | None = None) -> TranslationEngine:
-    """Resolve an engine by name, falling back to the configured default.
+    """Resolve an engine by name, falling back to the current user's default.
 
     Raises:
         TranslationError: the name is unknown.
     """
-    resolved = (name or get_runtime_config().default_engine or "google").lower()
+    resolved = (name or get_user_config().default_engine or "google").lower()
     engine = _engines.get(resolved)
     if engine is None:
         raise TranslationError(f"未知的翻译引擎 {resolved!r}，可用：{', '.join(_engines) or '无'}")
@@ -87,9 +85,11 @@ def fallback_chain(primary: str | None = None) -> list[TranslationEngine]:
 
 
 def get_ai_client() -> AIClient:
-    if _ai_client is None:
-        raise TranslationError("AI 客户端尚未初始化")
-    return _ai_client
+    """An OpenAI-compatible client. Config is read per-request from the
+    current user via a contextvar, so one shared client serves all users."""
+    if _client is None:
+        raise TranslationError("HTTP 客户端尚未初始化")
+    return AIClient(_client)
 
 
 def get_http_client() -> httpx.AsyncClient:

@@ -167,18 +167,8 @@ export function LibraryPage() {
   )
 }
 
-/** Only rendered when a password is configured — otherwise there is no session. */
+/** Multi-user app: a session always exists, so the logout link always shows. */
 function LogoutLink() {
-  const [required, setRequired] = useState(false)
-
-  useEffect(() => {
-    void api
-      .getAuthStatus()
-      .then((status) => setRequired(status.required))
-      .catch(() => setRequired(false))
-  }, [])
-
-  if (!required) return null
   return (
     <button
       type="button"

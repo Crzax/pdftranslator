@@ -160,6 +160,7 @@ def _extract_json(raw: str) -> dict | None:
 async def lookup(
     session: AsyncSession,
     client: httpx.AsyncClient,
+    user_id: int,
     word: str,
     context: str = "",
     engine: str | None = None,
@@ -204,7 +205,11 @@ async def lookup(
         if not definitions:
             raise VocabularyError(f"查询失败：{exc}") from exc
 
-    existing = await session.scalar(select(VocabularyEntry).where(VocabularyEntry.word == word))
+    existing = await session.scalar(
+        select(VocabularyEntry).where(
+            VocabularyEntry.user_id == user_id, VocabularyEntry.word == word
+        )
+    )
     return {
         "word": word,
         "phonetic": phonetic,
@@ -243,7 +248,9 @@ def to_out(entry: VocabularyEntry) -> dict[str, object]:
     }
 
 
-async def save_word(session: AsyncSession, payload: VocabularyCreateIn) -> VocabularyEntry:
+async def save_word(
+    session: AsyncSession, user_id: int, payload: VocabularyCreateIn
+) -> VocabularyEntry:
     """Add a word, or refresh the existing entry with any new detail."""
     word = payload.word.strip()
     if not word:
@@ -252,14 +259,18 @@ async def save_word(session: AsyncSession, payload: VocabularyCreateIn) -> Vocab
     title = None
     if payload.document_id is not None:
         document = await session.get(Document, payload.document_id)
-        if document is None:
+        if document is None or document.user_id != user_id:
             raise VocabularyError("来源文档不存在")
         title = document.title
 
     definitions = json.dumps([d.model_dump() for d in payload.definitions], ensure_ascii=False)
-    entry = await session.scalar(select(VocabularyEntry).where(VocabularyEntry.word == word))
+    entry = await session.scalar(
+        select(VocabularyEntry).where(
+            VocabularyEntry.user_id == user_id, VocabularyEntry.word == word
+        )
+    )
     if entry is None:
-        entry = VocabularyEntry(word=word)
+        entry = VocabularyEntry(user_id=user_id, word=word)
         session.add(entry)
 
     entry.translation = payload.translation or entry.translation
@@ -280,11 +291,16 @@ async def save_word(session: AsyncSession, payload: VocabularyCreateIn) -> Vocab
 
 async def list_words(
     session: AsyncSession,
+    user_id: int,
     query: str | None = None,
     document_id: int | None = None,
     max_familiarity: int | None = None,
 ) -> list[VocabularyEntry]:
-    statement = select(VocabularyEntry).order_by(VocabularyEntry.created_at.desc())
+    statement = (
+        select(VocabularyEntry)
+        .where(VocabularyEntry.user_id == user_id)
+        .order_by(VocabularyEntry.created_at.desc())
+    )
     if query:
         statement = statement.where(VocabularyEntry.word.ilike(f"%{query.strip()}%"))
     if document_id is not None:
@@ -294,14 +310,14 @@ async def list_words(
     return list((await session.scalars(statement)).all())
 
 
-async def get_word(session: AsyncSession, entry_id: int) -> VocabularyEntry:
+async def get_word(session: AsyncSession, user_id: int, entry_id: int) -> VocabularyEntry:
     entry = await session.get(VocabularyEntry, entry_id)
-    if entry is None:
+    if entry is None or entry.user_id != user_id:
         raise VocabularyError("单词不存在")
     return entry
 
 
-async def delete_word(session: AsyncSession, entry_id: int) -> None:
-    entry = await get_word(session, entry_id)
+async def delete_word(session: AsyncSession, user_id: int, entry_id: int) -> None:
+    entry = await get_word(session, user_id, entry_id)
     await session.delete(entry)
     await session.commit()

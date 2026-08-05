@@ -18,8 +18,8 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from app.runtime_config import get_runtime_config
 from app.translation.base import TranslationEngine, TranslationError
+from app.user_config import get_user_config
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ class AIClient:
 
     @property
     def _config(self):
-        return get_runtime_config()
+        return get_user_config()
 
     def is_configured(self) -> bool:
         if not self._config.ai_base_url:
@@ -238,7 +238,7 @@ class AIEngine(TranslationEngine):
                 {"role": "system", "content": system},
                 {"role": "user", "content": numbered},
             ],
-            model=get_runtime_config().ai_translate_model,
+            model=get_user_config().ai_translate_model,
             temperature=0.2,
             max_tokens=min(8192, 400 + sum(len(t) for t in texts)),
         )
@@ -266,7 +266,7 @@ class AIEngine(TranslationEngine):
         )
         return await self._ai.complete(
             [{"role": "system", "content": system}, {"role": "user", "content": text}],
-            model=get_runtime_config().ai_translate_model,
+            model=get_user_config().ai_translate_model,
             temperature=0.2,
             max_tokens=min(8192, 400 + len(text) * 2),
         )

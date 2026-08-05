@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.dependencies import CurrentUser
 from app.schemas import (
     LookupOut,
     VocabularyCreateIn,
@@ -26,12 +27,13 @@ async def lookup_word(
     context: str = Query(default="", max_length=2000, description="所在句子，供 AI 释义参考"),
     engine: str | None = None,
     target_lang: str | None = None,
+    user: CurrentUser = None,
     session: AsyncSession = Depends(get_session),
 ):
     """Look up a highlighted word: phonetics, definitions, examples and gloss."""
     try:
         result = await vocabulary.lookup(
-            session, get_http_client(), word, context, engine, target_lang
+            session, get_http_client(), user.id, word, context, engine, target_lang
         )
     except vocabulary.VocabularyError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -45,17 +47,22 @@ async def list_words(
     max_familiarity: int | None = Query(
         default=None, ge=0, le=5, description="复习模式：只取熟悉度不高于该值的词"
     ),
+    user: CurrentUser = None,
     session: AsyncSession = Depends(get_session),
 ):
-    entries = await vocabulary.list_words(session, q, document_id, max_familiarity)
+    entries = await vocabulary.list_words(session, user.id, q, document_id, max_familiarity)
     return [VocabularyOut(**vocabulary.to_out(e)) for e in entries]
 
 
 @router.post("", response_model=VocabularyOut, status_code=201)
-async def save_word(payload: VocabularyCreateIn, session: AsyncSession = Depends(get_session)):
+async def save_word(
+    payload: VocabularyCreateIn,
+    user: CurrentUser = None,
+    session: AsyncSession = Depends(get_session),
+):
     """Add the selected word to the book, or enrich an existing entry."""
     try:
-        entry = await vocabulary.save_word(session, payload)
+        entry = await vocabulary.save_word(session, user.id, payload)
     except vocabulary.VocabularyError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return VocabularyOut(**vocabulary.to_out(entry))
@@ -65,11 +72,12 @@ async def save_word(payload: VocabularyCreateIn, session: AsyncSession = Depends
 async def update_word(
     entry_id: int,
     payload: VocabularyUpdateIn,
+    user: CurrentUser = None,
     session: AsyncSession = Depends(get_session),
 ):
     """Edit notes, or record a review to advance familiarity."""
     try:
-        entry = await vocabulary.get_word(session, entry_id)
+        entry = await vocabulary.get_word(session, user.id, entry_id)
     except vocabulary.VocabularyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -91,8 +99,10 @@ async def update_word(
 
 
 @router.delete("/{entry_id}", status_code=204)
-async def delete_word(entry_id: int, session: AsyncSession = Depends(get_session)):
+async def delete_word(
+    entry_id: int, user: CurrentUser = None, session: AsyncSession = Depends(get_session)
+):
     try:
-        await vocabulary.delete_word(session, entry_id)
+        await vocabulary.delete_word(session, user.id, entry_id)
     except vocabulary.VocabularyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

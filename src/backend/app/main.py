@@ -53,14 +53,12 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def require_session(request: Request, call_next):
-        """Gate the API behind the shared password, when one is configured."""
-        password = get_settings().app_password
+        """Gate every /api route behind a valid user session."""
         path = request.url.path
         if (
-            auth.is_enabled(password)
-            and path.startswith("/api/")
+            path.startswith("/api/")
             and not path.startswith(auth.PUBLIC_PREFIXES)
-            and not auth.request_is_authenticated(request, password)
+            and auth.request_user_id(request) is None
         ):
             return JSONResponse({"detail": "请先登录"}, status_code=401)
         return await call_next(request)

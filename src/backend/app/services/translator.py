@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Block, BlockTranslation, Document, TranslationCache
-from app.runtime_config import get_runtime_config
 from app.translation import TranslationError, cache_key, fallback_chain, get_engine
+from app.user_config import get_user_config
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ def _should_translate(block: Block) -> bool:
 def resolve_options(
     engine: str | None, source_lang: str | None, target_lang: str | None
 ) -> tuple[str, str, str]:
-    config = get_runtime_config()
+    config = get_user_config()
     settings = get_settings()
     return (
         (engine or config.default_engine).lower(),
@@ -372,7 +372,7 @@ async def blocks_with_translations(
     target_lang: str | None = None,
 ) -> list[tuple[Block, str | None]]:
     """Blocks in reading order, each paired with its translation if present."""
-    config = get_runtime_config()
+    config = get_user_config()
     engine = engine or config.default_engine
     target_lang = target_lang or config.default_target_lang
 

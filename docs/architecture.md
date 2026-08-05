@@ -35,14 +35,19 @@
 ## 数据模型
 
 ```
-Document ──1:N──> Block ──1:N──> BlockTranslation
-    │                              (engine, target_lang) 唯一
-    ├──1:1──> DocumentSummary      AI 摘要缓存
-    ├──1:N──> ChatMessage          助手会话
-    └──0:N──> VocabularyEntry      单词本（文档删除后置空，生词保留）
+User ──1:N──> Document ──1:N──> Block ──1:N──> BlockTranslation
+  │              │                              (engine, target_lang) 唯一
+  │              ├──1:1──> DocumentSummary      AI 摘要缓存
+  │              ├──1:N──> ChatMessage          助手会话
+  └──1:N──> VocabularyEntry      单词本（文档删除后置空，生词保留）
 
 TranslationCache                   划词翻译的内容寻址缓存（独立表）
 ```
+
+多用户设计：`Document` / `VocabularyEntry` 带 `user_id`，其余子表（Block、
+BlockTranslation、DocumentSummary、ChatMessage）经其 Document 归属到用户。
+每个账号的 AI 配置（base_url / 密钥 / 模型 / 请求头 / 默认引擎）也存在 `User`
+行上，经 contextvar 按请求隔离——见下文「多用户与 AI 隔离」。
 
 几个刻意的设计：
 
@@ -51,6 +56,21 @@ TranslationCache                   划词翻译的内容寻址缓存（独立表
 - **`VocabularyEntry.document_id` 用 `ON DELETE SET NULL`**。删掉文档不该带走辛苦收集的生词，界面会显示「来源文档已删除」。
 - **`ChatMessage` / `DocumentSummary` 用 `ON DELETE CASCADE`**。这些是文档的附属物，文档没了就该一起清掉。
 - **SQLite 开 WAL**。翻译任务在后台写库的同时，前端还在轮询进度、读段落，WAL 让读不阻塞写。
+
+## 多用户与 AI 隔离
+
+登录/注册见 `docs/api.md`。数据隔离靠 `user_id` 外键：`api/` 层用一个
+`CurrentUser` 依赖（`app/dependencies.py`）解析会话并加载当前用户，路由与
+服务层据此过滤查询；访问他人文档/单词返回 `404`，而不是越权。
+
+**AI 配置隔离**：每个账号的 `base_url` / `api_key` / `model` / 请求头 /
+`auth_scheme` 存在 `User` 行上。`app/user_config.py` 用一个 contextvar 暴露
+当前请求的 `UserConfig`，`AIClient` / 引擎注册表 / 翻译编排都从它读配置，而
+不再读全局 `runtime.json`。`asyncio.create_task` 会复制当前 context，因此后台
+的文档翻译任务也能拿到发起者账号的 AI 配置。
+
+`CurrentUser` 依赖在请求上下文里 `set_user_config(user)`，把账号配置注入到
+contextvar；`GET/PUT /api/settings` 读写的是当前账号的 `User` 行。
 
 ## 核心流程
 

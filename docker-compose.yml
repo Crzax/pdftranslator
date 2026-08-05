@@ -26,9 +26,8 @@ services:
       HTTP_PROXY: ${HTTP_PROXY:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      # Shared login password. Empty disables the login screen —
-      # set it on any host reachable from the internet.
-      APP_PASSWORD: ${APP_PASSWORD:-}
+      # Session-signing secret. Auto-generated under DATA_DIR when empty.
+      AUTH_SECRET: ${AUTH_SECRET:-}
       AI_EXTRA_HEADERS: ${AI_EXTRA_HEADERS:-}
       AI_AUTH_SCHEME: ${AI_AUTH_SCHEME:-bearer}
       # nginx is the only client, so it is also the only allowed origin.

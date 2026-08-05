@@ -1,5 +1,5 @@
 /**
- * Login screen.
+ * Login / register screen.
  *
  * A real page rather than the browser's Basic-auth dialog: that dialog cannot be
  * styled, gives no room for an error message, and has no clean way to log out.
@@ -13,7 +13,11 @@ interface LoginPageProps {
   onAuthenticated: () => void
 }
 
+type Mode = 'login' | 'register'
+
 export function LoginPage({ onAuthenticated }: LoginPageProps) {
+  const [mode, setMode] = useState<Mode>('login')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -21,25 +25,30 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
 
   useEffect(() => {
     inputRef.current?.focus()
-  }, [])
+  }, [mode])
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
-    if (!password || submitting) return
+    if (!username || !password || submitting) return
 
     setSubmitting(true)
     setError(null)
     try {
-      await api.login(password)
+      if (mode === 'login') {
+        await api.login(username, password)
+      } else {
+        await api.register(username, password)
+      }
       onAuthenticated()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '登录失败')
-      setPassword('')
+      setError(cause instanceof Error ? cause.message : '操作失败')
       inputRef.current?.focus()
     } finally {
       setSubmitting(false)
     }
   }
+
+  const isLogin = mode === 'login'
 
   return (
     <div className="login">
@@ -48,17 +57,28 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
           📖
         </div>
         <h1 className="login__title">PDF 翻译阅读器</h1>
-        <p className="login__subtitle">请输入访问密码</p>
+        <p className="login__subtitle">{isLogin ? '登录以继续' : '注册一个新账号'}</p>
 
         <input
           ref={inputRef}
+          className="login__input login__input--text"
+          type="text"
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+          placeholder="用户名"
+          autoComplete="username"
+          aria-label="用户名"
+          aria-invalid={Boolean(error)}
+        />
+
+        <input
           className="login__input"
           type="password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          placeholder="访问密码"
-          autoComplete="current-password"
-          aria-label="访问密码"
+          placeholder={isLogin ? '密码' : '密码（至少 6 位）'}
+          autoComplete={isLogin ? 'current-password' : 'new-password'}
+          aria-label="密码"
           aria-invalid={Boolean(error)}
         />
 
@@ -67,8 +87,19 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
           {error ?? ' '}
         </p>
 
-        <button className="login__submit" type="submit" disabled={!password || submitting}>
-          {submitting ? '验证中…' : '进入'}
+        <button className="login__submit" type="submit" disabled={!username || !password || submitting}>
+          {submitting ? '请稍候…' : isLogin ? '登录' : '注册'}
+        </button>
+
+        <button
+          type="button"
+          className="login__toggle"
+          onClick={() => {
+            setMode(isLogin ? 'register' : 'login')
+            setError(null)
+          }}
+        >
+          {isLogin ? '没有账号？去注册' : '已有账号？去登录'}
         </button>
       </form>
     </div>

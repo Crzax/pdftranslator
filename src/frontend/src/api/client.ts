@@ -82,15 +82,24 @@ function query(params: Record<string, string | number | boolean | undefined | nu
 // --- auth ------------------------------------------------------------------
 
 export interface AuthStatus {
-  /** False when no password is configured, so the login screen is skipped. */
+  /** Always true for this multi-user app. */
   required: boolean
   authenticated: boolean
 }
 
 export const getAuthStatus = () => request<AuthStatus>('/auth/status')
 
-export const login = (password: string) =>
-  request<AuthStatus>('/auth/login', { method: 'POST', body: JSON.stringify({ password }) })
+export const login = (username: string, password: string) =>
+  request<AuthStatus>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
+
+export const register = (username: string, password: string) =>
+  request<AuthStatus>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
 
 export const logout = () => request<void>('/auth/logout', { method: 'POST' })
 
