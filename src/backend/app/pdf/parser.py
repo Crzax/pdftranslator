@@ -278,63 +278,108 @@ def _body_font_size(blocks: list[_RawBlock]) -> float:
     return max(weights.items(), key=lambda kv: kv[1])[0] or 10.0
 
 
+def _read_doc_meta(
+    path: str | Path, fallback_title: str
+) -> tuple[fitz.Document, str, str | None, int]:
+    """Open the PDF once and pull metadata used by both the eager and the
+    background pass. The caller is responsible for closing the document."""
+    doc = fitz.open(path)
+    if doc.needs_pass:
+        doc.close()
+        raise ValueError("PDF 已加密，请先解除密码保护后再导入")
+    meta = doc.metadata or {}
+    title = (meta.get("title") or "").strip() or fallback_title
+    author = (meta.get("author") or "").strip() or None
+    return doc, title, author, doc.page_count
+
+
+def body_font_size(path: str | Path) -> float:
+    """Single pass over the whole PDF to measure its body font size.
+
+    Used as the baseline for classifying headings vs body text. Cheap because
+    it only walks the raw blocks; no per-block geometry is computed.
+    """
+    doc = fitz.open(path)
+    try:
+        if doc.needs_pass:
+            raise ValueError("PDF 已加密，请先解除密码保护后再导入")
+        all_blocks: list[_RawBlock] = []
+        for page in doc:
+            for b in _extract_raw_blocks(page):
+                if not _is_noise(b, page.rect.height):
+                    all_blocks.append(b)
+        return _body_font_size(all_blocks)
+    finally:
+        doc.close()
+
+
+def parse_pdf_pages(
+    path: str | Path,
+    fallback_title: str,
+    page_numbers: list[int],
+    body_size: float,
+) -> list[ParsedBlock]:
+    """Extract blocks for a subset of pages (1-based), reusing a precomputed
+    body font size. The caller supplies `page_numbers` from the background
+    scheduler; missing pages are skipped silently."""
+    if not page_numbers:
+        return []
+    doc = fitz.open(path)
+    try:
+        if doc.needs_pass:
+            raise ValueError("PDF 已加密，请先解除密码保护后再导入")
+        requested = set(page_numbers)
+        out: list[ParsedBlock] = []
+        in_references = False
+        for page in doc:
+            if (page.number + 1) not in requested:
+                continue
+            raw = _extract_raw_blocks(page)
+            raw = [b for b in raw if not _is_noise(b, page.rect.height)]
+            raw = _sort_reading_order(raw, page.rect.width)
+            raw = _merge_blocks(raw, page.rect.width)
+            width = page.rect.width or 1.0
+            height = page.rect.height or 1.0
+            for idx, raw_block in enumerate(raw):
+                if _REFERENCE_HEAD.match(raw_block.text):
+                    in_references = True
+                out.append(
+                    ParsedBlock(
+                        page=page.number + 1,
+                        index=idx,
+                        text=raw_block.text,
+                        kind=_classify(raw_block, body_size, in_references),
+                        x0=max(0.0, min(1.0, raw_block.x0 / width)),
+                        y0=max(0.0, min(1.0, raw_block.y0 / height)),
+                        x1=max(0.0, min(1.0, raw_block.x1 / width)),
+                        y1=max(0.0, min(1.0, raw_block.y1 / height)),
+                        font_size=raw_block.font_size,
+                    )
+                )
+        return out
+    finally:
+        doc.close()
+
+
 def parse_pdf(path: str | Path, fallback_title: str = "") -> ParsedDocument:
     """Extract paragraph blocks from a PDF file.
+
+    Equivalent to `body_font_size` + `parse_pdf_pages` over the whole document;
+    kept for callers that want the full document in one shot.
 
     Raises:
         ValueError: the file is encrypted or not a readable PDF.
     """
     try:
-        doc = fitz.open(path)
+        doc, title, author, page_count = _read_doc_meta(path, fallback_title)
     except Exception as exc:  # noqa: BLE001 — surfaced to the caller as a parse error
         raise ValueError(f"无法打开 PDF：{exc}") from exc
-
     with doc:
-        if doc.needs_pass:
-            raise ValueError("PDF 已加密，请先解除密码保护后再导入")
-
-        meta = doc.metadata or {}
-        title = (meta.get("title") or "").strip() or fallback_title
-        author = (meta.get("author") or "").strip() or None
-
-        # Two passes: the first measures the body font size across the whole
-        # document so headings are judged against a stable baseline.
-        pages_raw: list[tuple[fitz.Page, list[_RawBlock]]] = []
-        for page in doc:
-            raw = _extract_raw_blocks(page)
-            raw = [b for b in raw if not _is_noise(b, page.rect.height)]
-            raw = _sort_reading_order(raw, page.rect.width)
-            raw = _merge_blocks(raw, page.rect.width)
-            pages_raw.append((page, raw))
-
-        body_size = _body_font_size([b for _, blocks in pages_raw for b in blocks])
-
-        parsed: list[ParsedBlock] = []
-        in_references = False
-        for page, raw_blocks in pages_raw:
-            width = page.rect.width or 1.0
-            height = page.rect.height or 1.0
-            for idx, raw in enumerate(raw_blocks):
-                if _REFERENCE_HEAD.match(raw.text):
-                    in_references = True
-                kind = _classify(raw, body_size, in_references)
-                parsed.append(
-                    ParsedBlock(
-                        page=page.number + 1,
-                        index=idx,
-                        text=raw.text,
-                        kind=kind,
-                        x0=max(0.0, min(1.0, raw.x0 / width)),
-                        y0=max(0.0, min(1.0, raw.y0 / height)),
-                        x1=max(0.0, min(1.0, raw.x1 / width)),
-                        y1=max(0.0, min(1.0, raw.y1 / height)),
-                        font_size=raw.font_size,
-                    )
-                )
-
+        size = body_font_size(path)
+        blocks = parse_pdf_pages(path, fallback_title, list(range(1, page_count + 1)), size)
         return ParsedDocument(
-            page_count=doc.page_count,
+            page_count=page_count,
             title=title or "未命名文档",
             author=author,
-            blocks=parsed,
+            blocks=blocks,
         )

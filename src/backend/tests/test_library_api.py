@@ -184,3 +184,31 @@ async def test_invalid_patch_payloads_are_rejected(
     document = await _upload(api, pdf_bytes)
     response = await api.patch(f"/api/documents/{document['id']}", json=payload)
     assert response.status_code == 422
+
+
+async def test_parse_returns_ready_with_page_one_immediately(
+    api: httpx.AsyncClient, pdf_bytes: bytes
+):
+    """Multi-page PDFs are returned from page one as soon as page 1 is parsed.
+
+    Page 1 has blocks; the background task fills in the rest. We don't assert
+    on the remaining pages — they may still be parsing when this test ends.
+    """
+    document = await _upload(api, pdf_bytes)
+    body = (await api.get(f"/api/documents/{document['id']}")).json()
+    assert body["parse_status"] == "ready"
+    # page 1 always has at least one block; later pages arrive via the background task.
+    page1 = (await api.get(f"/api/documents/{document['id']}/blocks?page=1")).json()["blocks"]
+    assert len(page1) > 0
+
+
+async def test_multipage_blocks_settle_after_background_parse(
+    api: httpx.AsyncClient, pdf_bytes: bytes
+):
+    """After a brief wait, the background task has parsed every page."""
+    document = await _upload(api, pdf_bytes)
+    await _wait_parsed(api, document["id"], timeout=20.0)
+    # Hit each page; between the eager and background passes, all pages have blocks.
+    for page in range(1, 3):
+        body = (await api.get(f"/api/documents/{document['id']}/blocks?page={page}")).json()
+        assert len(body["blocks"]) > 0, f"page {page} missing blocks after background parse"

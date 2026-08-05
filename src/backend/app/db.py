@@ -14,6 +14,21 @@ _settings = get_settings()
 _settings.ensure_dirs()
 
 engine = create_async_engine(_settings.database_url, echo=False, future=True)
+# `PRAGMA foreign_keys=ON` is per-connection in SQLite. Set it on every checkout
+# so ON DELETE SET NULL / CASCADE actually fire (otherwise foreign keys are
+# inert and referential integrity silently breaks).
+from sqlalchemy import event  # noqa: E402 — kept local to avoid a top-level churn
+
+
+@event.listens_for(engine.sync_engine, "connect")
+def _enable_sqlite_fk(dbapi_connection, _):
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
+
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 

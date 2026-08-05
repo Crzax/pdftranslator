@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import Block, Document
-from app.pdf.parser import parse_pdf
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +90,13 @@ async def import_pdf(
 
 
 async def parse_document(document_id: int) -> None:
-    """Extract blocks for a document. Safe to call repeatedly; replaces blocks."""
+    """Extract blocks for a document. Safe to call repeatedly; replaces blocks.
+
+    Big PDFs return from page one as soon as the first page is parsed: the
+    eager path sets `parse_status='ready'` and schedules a background task to
+    parse the remaining pages. The reader sees page 1 immediately and later
+    pages arrive without a re-fetch.
+    """
     async with SessionLocal() as session:
         document = await session.get(Document, document_id)
         if document is None:
@@ -101,9 +106,14 @@ async def parse_document(document_id: int) -> None:
         await session.commit()
 
         path = document_path(document)
+        fallback_title = _title_from_filename(document.filename)
+
         try:
-            parsed = await asyncio.to_thread(
-                parse_pdf, path, _title_from_filename(document.filename)
+            body_size = await asyncio.to_thread(_safe_body_size, path)
+            # First pass: page 1 only. The user can read the document
+            # immediately; the rest fills in via the background task.
+            page_one = await asyncio.to_thread(
+                _safe_parse_pages, path, fallback_title, [1], body_size
             )
         except Exception as exc:  # noqa: BLE001 — recorded on the document for the UI
             logger.warning("解析文档 %s 失败: %s", document_id, exc)
@@ -113,33 +123,132 @@ async def parse_document(document_id: int) -> None:
             return
 
         await session.execute(delete(Block).where(Block.document_id == document_id))
-        session.add_all(
-            [
-                Block(
-                    document_id=document_id,
-                    page=b.page,
-                    index=b.index,
-                    text=b.text,
-                    kind=b.kind,
-                    x0=b.x0,
-                    y0=b.y0,
-                    x1=b.x1,
-                    y1=b.y1,
-                    font_size=b.font_size,
-                    char_count=b.char_count,
-                )
-                for b in parsed.blocks
-            ]
-        )
-        document.page_count = parsed.page_count
-        document.author = parsed.author
-        # A PDF's own /Title is usually better than the filename, but many papers
-        # ship a meaningless one; only take it when it looks like a real title.
-        if parsed.title and len(parsed.title) > 3:
-            document.title = parsed.title
+        _persist_blocks(session, document_id, page_one)
+        document.page_count = await asyncio.to_thread(_page_count, path)
+        document.author = await asyncio.to_thread(_author, path)
+        document.title = await asyncio.to_thread(_title_from_meta, path, fallback_title)
         document.parse_status = "ready"
         await session.commit()
-        logger.info("文档 %s 解析完成，%d 个段落", document_id, len(parsed.blocks))
+        logger.info(
+            "文档 %s 首屏就绪，%d 个段落，剩余页后台解析",
+            document_id,
+            len(page_one),
+        )
+
+        # Page count == 1 → nothing more to do. Otherwise schedule the
+        # background sweep.
+        if document.page_count > 1:
+            asyncio.create_task(
+                _parse_remaining_pages(
+                    document_id, path, fallback_title, body_size, document.page_count
+                )
+            )
+
+
+def _persist_blocks(session: AsyncSession, document_id: int, blocks) -> None:
+    session.add_all(
+        [
+            Block(
+                document_id=document_id,
+                page=b.page,
+                index=b.index,
+                text=b.text,
+                kind=b.kind,
+                x0=b.x0,
+                y0=b.y0,
+                x1=b.x1,
+                y1=b.y1,
+                font_size=b.font_size,
+                char_count=b.char_count,
+            )
+            for b in blocks
+        ]
+    )
+
+
+def _safe_body_size(path: Path) -> float:
+    from app.pdf.parser import body_font_size
+
+    return body_font_size(path)
+
+
+def _safe_parse_pages(path: Path, fallback_title: str, pages: list[int], body_size: float):
+    from app.pdf.parser import parse_pdf_pages
+
+    return parse_pdf_pages(path, fallback_title, pages, body_size)
+
+
+def _page_count(path: Path) -> int:
+    from app.pdf.parser import _read_doc_meta
+
+    doc, _, _, count = _read_doc_meta(path, "")
+    with doc:
+        return count
+
+
+def _author(path: Path) -> str | None:
+    from app.pdf.parser import _read_doc_meta
+
+    doc, _, author, _ = _read_doc_meta(path, "")
+    with doc:
+        return author
+
+
+def _title_from_meta(path: Path, fallback_title: str) -> str:
+    from app.pdf.parser import _read_doc_meta
+
+    doc, title, _, _ = _read_doc_meta(path, fallback_title)
+    with doc:
+        # A PDF's own /Title is usually better than the filename, but many
+        # papers ship a meaningless one; only take it when it looks like a real title.
+        if title and len(title) > 3:
+            return title
+        return fallback_title
+
+
+async def _parse_remaining_pages(
+    document_id: int,
+    path: Path,
+    fallback_title: str,
+    body_size: float,
+    page_count: int,
+) -> None:
+    """Background sweep: parse pages 2..N in batches and persist them."""
+    remaining = list(range(2, page_count + 1))
+    BATCH = 20
+    try:
+        for offset in range(0, len(remaining), BATCH):
+            batch = remaining[offset : offset + BATCH]
+            try:
+                blocks = await asyncio.to_thread(
+                    _safe_parse_pages, path, fallback_title, batch, body_size
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "文档 %s 后台解析第 %d-%d 页失败: %s",
+                    document_id,
+                    batch[0],
+                    batch[-1],
+                    exc,
+                )
+                # Continue with the next batch; partial is better than nothing.
+                continue
+            if not blocks:
+                continue
+            async with SessionLocal() as session:
+                _persist_blocks(session, document_id, blocks)
+                await session.commit()
+            logger.info(
+                "文档 %s 后台解析页 %d-%d，%d 个段落",
+                document_id,
+                batch[0],
+                batch[-1],
+                len(blocks),
+            )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("文档 %s 后台解析任务异常: %s", document_id, exc)
 
 
 async def get_document(session: AsyncSession, user_id: int, document_id: int) -> Document:
