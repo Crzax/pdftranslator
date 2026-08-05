@@ -26,12 +26,12 @@ const JOB_POLL_MS = 1200
 // How often the reading position is written back.
 const PROGRESS_SAVE_MS = 3000
 // Zoom buttons step by this much; users can also type any value directly.
-const ZOOM_STEP = 0.25
-// Bounds for the zoom input. 25% is too coarse for large pages; 50% lets users
-// fit two pages side by side; 400% is the practical canvas budget.
+const ZOOM_STEP = 0.05
+// Bounds for the zoom input. 50% lets users fit two pages side by side;
+// 400% is the practical canvas budget.
 const ZOOM_MIN = 0.5
 const ZOOM_MAX = 4
-type SidePanel = 'translation' | 'outline' | 'assistant'
+type DrawerPanel = 'translation' | 'outline' | 'assistant'
 // A frozen empty list shared across pages that have no annotations, so the
 // annotation prop's referential identity stays stable and pages don't re-render.
 const EMPTY_ANNOTATIONS: AnnotationRect[] = []
@@ -48,7 +48,15 @@ export function ReaderPage() {
   const [engines, setEngines] = useState<Engine[]>([])
   const [engine, setEngine] = useState<string>('')
   const [scale, setScale] = useState(1)
-  const [panel, setPanel] = useState<SidePanel>('translation')
+  const [panel, setPanel] = useState<DrawerPanel>('translation')
+  // The right side shows the translation panel; the left drawer shows the
+  // outline or assistant. Each is independently toggleable.
+  const [showTranslation, setShowTranslation] = useState(true)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const toggleDrawer = useCallback((next: DrawerPanel) => {
+    setDrawerOpen((currentlyOpen) => (currentlyOpen && panel === next ? false : true))
+    setPanel(next)
+  }, [panel])
   const [hoveredBlockId, setHoveredBlockId] = useState<number | null>(null)
   const [activeBlockId, setActiveBlockId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -370,7 +378,7 @@ export function ReaderPage() {
           {document.title}
         </h1>
 
-        <div className="reader__controls">
+        <div className="reader__toolbar-cluster reader__toolbar-cluster--left">
           <label>
             引擎
             <select value={engine} onChange={(event) => void changeEngine(event.target.value)}>
@@ -404,39 +412,37 @@ export function ReaderPage() {
             {progress.done}/{progress.total} 段
           </span>
 
-          {pdf && (
-            <PageJump
-              current={currentPage}
-              total={pdf.numPages}
-              onJump={jumpToPage}
-            />
-          )}
+          <button
+            type="button"
+            className={showTranslation ? 'active' : ''}
+            onClick={() => setShowTranslation((v) => !v)}
+          >
+            对照译文
+          </button>
+        </div>
 
+        <div className="reader__toolbar-cluster reader__toolbar-cluster--center">
+          {pdf && <PageJump current={currentPage} total={pdf.numPages} onJump={jumpToPage} />}
           <ZoomControls scale={scale} onChange={setScale} />
+        </div>
 
-          <div className="reader__tabs">
-            <button
-              type="button"
-              className={panel === 'translation' ? 'active' : ''}
-              onClick={() => setPanel('translation')}
-            >
-              对照译文
-            </button>
-            <button
-              type="button"
-              className={panel === 'outline' ? 'active' : ''}
-              onClick={() => setPanel('outline')}
-            >
-              书签
-            </button>
-            <button
-              type="button"
-              className={panel === 'assistant' ? 'active' : ''}
-              onClick={() => setPanel('assistant')}
-            >
-              AI 助手
-            </button>
-          </div>
+        <div className="reader__toolbar-cluster reader__toolbar-cluster--right">
+          <button
+            type="button"
+            className={drawerOpen && panel === 'outline' ? 'active' : ''}
+            onClick={() => toggleDrawer('outline')}
+            title="PDF 原生书签"
+          >
+            书签
+          </button>
+          <button
+            type="button"
+            className={drawerOpen && panel === 'assistant' ? 'active' : ''}
+            onClick={() => toggleDrawer('assistant')}
+            title="AI 助手"
+          >
+            AI 助手
+          </button>
         </div>
       </header>
 
@@ -468,11 +474,35 @@ export function ReaderPage() {
         className={`reader__body${split.dragging ? ' reader__body--dragging' : ''}`}
         ref={split.containerRef}
       >
+        {drawerOpen && (
+          <aside
+            className="reader__drawer"
+            aria-label={panel === 'outline' ? '书签' : 'AI 助手'}
+          >
+            <button
+              type="button"
+              className="reader__drawer-close"
+              onClick={() => setDrawerOpen(false)}
+              aria-label="关闭侧栏"
+            >
+              ×
+            </button>
+            {panel === 'outline' ? (
+              <OutlinePanel pdf={pdf} onJump={jumpToPage} />
+            ) : (
+              <AssistantPanel
+                documentId={documentId}
+                onJumpToBlock={(blockId) => jumpToBlock(blockId)}
+              />
+            )}
+          </aside>
+        )}
+
         <div
-          className="reader__pdf"
+          className={`reader__pdf${showTranslation ? ' reader__pdf--with-side' : ''}`}
           ref={pdfPaneRef}
           onScroll={handlePaneScroll}
-          style={{ width: split.size }}
+          style={showTranslation ? { width: split.size } : undefined}
         >
           {pdf ? (
             Array.from({ length: pdf.numPages }, (_, index) => index + 1).map((pageNumber) => (
@@ -487,6 +517,7 @@ export function ReaderPage() {
                 hoveredBlockId={hoveredBlockId}
                 onHoverBlock={setHoveredBlockId}
                 onSelectBlock={setActiveBlockId}
+                onJumpToPage={jumpToPage}
               />
             ))
           ) : (
@@ -494,15 +525,17 @@ export function ReaderPage() {
           )}
         </div>
 
-        <div
-          className="splitter splitter--vertical"
-          title="拖动调整宽度，双击复位"
-          aria-label="调整原文与译文的宽度比例"
-          {...split.handleProps}
-        />
+        {showTranslation && (
+          <div
+            className="splitter splitter--vertical"
+            title="拖动调整宽度，双击复位"
+            aria-label="调整原文与译文的宽度比例"
+            {...split.handleProps}
+          />
+        )}
 
-        <aside className="reader__side">
-          {panel === 'translation' ? (
+        {showTranslation && (
+          <aside className="reader__side">
             <TranslationPane
               blocks={blocks}
               activeBlockId={activeBlockId}
@@ -512,12 +545,8 @@ export function ReaderPage() {
               onSelectBlock={jumpToBlock}
               onTranslateBlock={translateOneBlock}
             />
-          ) : panel === 'outline' ? (
-            <OutlinePanel pdf={pdf} onJump={jumpToPage} />
-          ) : (
-            <AssistantPanel documentId={documentId} onJumpToBlock={(blockId) => jumpToBlock(blockId)} />
-          )}
-        </aside>
+          </aside>
+        )}
       </div>
 
       {selection && (

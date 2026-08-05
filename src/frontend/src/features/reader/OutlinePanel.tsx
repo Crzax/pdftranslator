@@ -23,9 +23,35 @@ interface Props {
   onJump: (page: number) => void
 }
 
-/** Resolve a raw outline entry into the shape we render. */
-function toItem(raw: unknown): OutlineItem {
-  // pdf.js types are loose here; we only need a few fields defensively.
+/** Resolve a raw outline entry into the shape we render. `dest` may be a
+ * `[pageRef, ...]` array (page reference) or an object with `pageNumber`. */
+async function resolvePage(pdf: PDFDocumentProxy, raw: unknown): Promise<number | null> {
+  if (!raw) return null
+  if (Array.isArray(raw) && raw.length > 0) {
+    const target = raw[0] as { pageNumber?: number } | { num?: number; gen?: number } | object
+    if (typeof target === 'object' && target && 'pageNumber' in target) {
+      return (target as { pageNumber?: number }).pageNumber ?? null
+    }
+    // Named destination: resolve via pdf.js getPageIndex.
+    try {
+      // pdf.js types this loosely; cast through unknown so the cast survives a
+      // future tightening of the public types.
+      const index = await pdf.getPageIndex(target as unknown as Parameters<typeof pdf.getPageIndex>[0])
+      return index >= 0 ? index + 1 : null
+    } catch {
+      return null
+    }
+  }
+  if (typeof raw === 'object' && raw !== null && 'pageNumber' in raw) {
+    return (raw as { pageNumber?: number }).pageNumber ?? null
+  }
+  return null
+}
+
+async function toItem(
+  pdf: PDFDocumentProxy,
+  raw: unknown,
+): Promise<OutlineItem> {
   const source = raw as {
     title?: string
     bold?: boolean
@@ -33,14 +59,12 @@ function toItem(raw: unknown): OutlineItem {
     dest?: { pageNumber?: number } | unknown[]
     items?: unknown[]
   }
-  let page: number | null = null
-  if (source.dest && typeof source.dest === 'object' && 'pageNumber' in source.dest) {
-    page = (source.dest as { pageNumber?: number }).pageNumber ?? null
-  }
+  const page = await resolvePage(pdf, source.dest)
+  const items = Array.isArray(source.items) ? await Promise.all(source.items.map((i) => toItem(pdf, i))) : []
   return {
     title: source.title ?? '',
     page,
-    items: Array.isArray(source.items) ? source.items.map(toItem) : [],
+    items,
     bold: Boolean(source.bold),
     italic: Boolean(source.italic),
   }
@@ -63,9 +87,15 @@ export function OutlinePanel({ pdf, onJump }: Props) {
     let cancelled = false
     pdf
       .getOutline()
-      .then((raw) => {
+      .then(async (raw) => {
+        if (cancelled || !Array.isArray(raw)) {
+          if (!cancelled) setLoaded(true)
+          return
+        }
+        // Resolve named destinations asynchronously (needs the page index map).
+        const resolved = await Promise.all(raw.map((entry) => toItem(pdf, entry)))
         if (cancelled) return
-        setItems(Array.isArray(raw) ? raw.map(toItem) : [])
+        setItems(resolved)
         setLoaded(true)
       })
       .catch(() => {

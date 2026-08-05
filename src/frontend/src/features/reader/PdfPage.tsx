@@ -50,6 +50,8 @@ interface PdfPageProps {
   annotations: AnnotationRect[]
   onHoverBlock: (blockId: number | null) => void
   onSelectBlock: (blockId: number) => void
+  /** Called when the user clicks an internal link (PDF goto). */
+  onJumpToPage: (page: number) => void
 }
 
 export interface AnnotationRect {
@@ -82,6 +84,7 @@ export function PdfPage({
   annotations,
   onHoverBlock,
   onSelectBlock,
+  onJumpToPage,
 }: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textLayerRef = useRef<HTMLDivElement>(null)
@@ -104,6 +107,37 @@ export function PdfPage({
       cancelled = true
     }
   }, [pdf, pageNumber, scale])
+
+  /** Internal link clicks in the PDF text layer (PDF "goto" links). */
+  useEffect(() => {
+    const layer = textLayerRef.current
+    if (!layer) return
+    function onClick(event: MouseEvent) {
+      const target = event.target as HTMLElement | null
+      const anchor = target?.closest('a') as HTMLAnchorElement | null
+      if (!anchor) return
+      // pdf.js's text layer renders internal links as <a href="#"> with a click
+      // handler that would otherwise trigger a page reload or open in a new tab.
+      event.preventDefault()
+      event.stopPropagation()
+      const page = Number(anchor.dataset.pageNumber ?? anchor.getAttribute('data-page-number'))
+      if (Number.isFinite(page) && page > 0) {
+        onJumpToPage(page)
+        return
+      }
+      // Named destination fallback: read the pdf.js #destination=... hash.
+      const href = anchor.getAttribute('href') ?? ''
+      const match = href.match(/page=(\d+)/)
+      if (match) {
+        const page = Number(match[1])
+        if (Number.isFinite(page) && page > 0) onJumpToPage(page)
+      }
+    }
+    layer.addEventListener('click', onClick)
+    return () => {
+      layer.removeEventListener('click', onClick)
+    }
+  }, [pdf, onJumpToPage, pageNumber])
 
   useEffect(() => {
     const stack = stackRef.current

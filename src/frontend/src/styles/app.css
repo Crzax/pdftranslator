@@ -559,7 +559,7 @@ blockquote {
 /* --- selection popover ---------------------------------------------------- */
 
 .selection-popover {
-  z-index: 100;
+  z-index: 1000;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
@@ -842,3 +842,36 @@ blockquote {
   color: var(--text);
   margin-bottom: 8px;
 }
+.reader__toolbar-cluster { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.reader__toolbar-cluster--left { flex: 1 1 auto; min-width: 0; }
+.reader__toolbar-cluster--center { flex: 0 0 auto; justify-content: center; }
+.reader__toolbar-cluster--right { flex: 0 0 auto; gap: 4px; }
+
+.reader__drawer {
+  position: relative;
+  width: 320px;
+  flex: 0 0 320px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.reader__drawer-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.reader__drawer-close:hover { color: var(--text); border-color: var(--accent); }

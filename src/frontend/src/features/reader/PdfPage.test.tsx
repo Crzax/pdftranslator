@@ -70,6 +70,7 @@ const props = {
   annotations: [],
   onHoverBlock: () => {},
   onSelectBlock: () => {},
+  onJumpToPage: () => {},
 }
 
 beforeEach(() => {
