@@ -504,6 +504,34 @@ curl -N -X POST http://localhost:8080/api/documents/1/assistant/ask \
 
 ---
 
+## 高亮与批注
+
+用户对文档的批注（高亮/笔记），按用户隔离。
+
+### `GET /api/documents/{id}/annotations`
+
+按页顺序返回当前账号在此文档的所有批注。
+
+### `POST /api/documents/{id}/annotations`
+
+```json
+{
+  "page": 1,
+  "kind": "highlight",
+  "x0": 0.1, "y0": 0.2, "x1": 0.5, "y1": 0.3,
+  "text": "被选中的原文（可空）",
+  "note": "（仅 kind=note 时有意义）"
+}
+```
+
+创建一条批注。`x0..y1` 是页面归一化坐标（0..1），缩放无关。`kind` 为 `highlight` 或 `note`。
+
+### `DELETE /api/documents/{id}/annotations/{aid}`
+
+删除一条批注（仅本人）。
+
+---
+
 ## 其他
 
 ### `GET /api/health`
