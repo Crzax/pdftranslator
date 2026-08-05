@@ -156,3 +156,91 @@ describe('PdfPage layer order', () => {
     expect(box.hasAttribute('onclick')).toBe(false)
   })
 })
+
+describe('PdfPage lazy rendering', () => {
+  it('caps the backing store at 2x, whatever the device ratio', async () => {
+    // At HiDPI a 16-page document needs ~470 MB of canvas at 200% zoom, past
+    // the browser's budget — it then evicts bitmaps and pages turn black.
+    const original = window.devicePixelRatio
+    Object.defineProperty(window, 'devicePixelRatio', { value: 4, configurable: true })
+    try {
+      const { container } = render(<PdfPage pdf={fakePdf()} scale={1} {...props} />)
+      await waitFor(() => expect(renderSpy).toHaveBeenCalled())
+
+      const canvas = container.querySelector<HTMLCanvasElement>('canvas')!
+      // Viewport is 600x800 at scale 1, so 2x is the ceiling — not 4x.
+      expect(canvas.width).toBe(1200)
+      expect(canvas.height).toBe(1600)
+    } finally {
+      Object.defineProperty(window, 'devicePixelRatio', {
+        value: original,
+        configurable: true,
+      })
+    }
+  })
+
+  it('reserves the page footprint so lazy pages do not shift the scroll height', async () => {
+    const { container } = render(<PdfPage pdf={fakePdf()} scale={1} {...props} />)
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled())
+
+    const stack = container.querySelector<HTMLElement>('.pdf-page__stack')!
+    expect(stack.style.width).toBe('600px')
+    expect(stack.style.height).toBe('800px')
+  })
+
+  it('marks whether the page is currently rasterised', async () => {
+    const { container } = render(<PdfPage pdf={fakePdf()} scale={1} {...props} />)
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled())
+
+    // The stub observer reports visible, so this page renders.
+    expect(container.querySelector('.pdf-page__stack')).toHaveAttribute('data-rendered', 'true')
+  })
+
+  it('leaves the canvas unsized while the page is far away', async () => {
+    // An observer that never reports intersection stands in for a distant page.
+    const quiet = vi.fn().mockImplementation(() => ({
+      observe: () => {},
+      unobserve: () => {},
+      disconnect: () => {},
+    }))
+    const original = globalThis.IntersectionObserver
+    globalThis.IntersectionObserver = quiet as unknown as typeof IntersectionObserver
+    try {
+      const { container } = render(<PdfPage pdf={fakePdf()} scale={1} {...props} />)
+      // Give the footprint effect time to settle; rendering must not happen.
+      await waitFor(() =>
+        expect(container.querySelector('.pdf-page__stack')).toHaveAttribute(
+          'data-rendered',
+          'false',
+        ),
+      )
+      expect(renderSpy).not.toHaveBeenCalled()
+      const canvas = container.querySelector<HTMLCanvasElement>('canvas')!
+      expect(canvas.width).toBe(0)
+      expect(canvas.height).toBe(0)
+    } finally {
+      globalThis.IntersectionObserver = original
+    }
+  })
+
+  it('still reserves the footprint for an unrendered page', async () => {
+    const quiet = vi.fn().mockImplementation(() => ({
+      observe: () => {},
+      unobserve: () => {},
+      disconnect: () => {},
+    }))
+    const original = globalThis.IntersectionObserver
+    globalThis.IntersectionObserver = quiet as unknown as typeof IntersectionObserver
+    try {
+      const { container } = render(<PdfPage pdf={fakePdf()} scale={1.5} {...props} />)
+      // Without a reserved size the document would collapse and scrolling jump.
+      await waitFor(() =>
+        expect(container.querySelector<HTMLElement>('.pdf-page__stack')!.style.height).toBe(
+          '1200px',
+        ),
+      )
+    } finally {
+      globalThis.IntersectionObserver = original
+    }
+  })
+})

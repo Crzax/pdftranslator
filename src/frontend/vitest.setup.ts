@@ -30,3 +30,28 @@ HTMLCanvasElement.prototype.getContext = (() =>
 
 // jsdom lacks scrollIntoView, which the reader uses to sync the two panes.
 Element.prototype.scrollIntoView ??= function scrollIntoView() {}
+
+// jsdom has no IntersectionObserver. Lazy page rendering depends on it, so the
+// stub reports every observed element as visible — components under test then
+// take the "render this page" path instead of staying blank.
+class ImmediateIntersectionObserver implements IntersectionObserver {
+  readonly root = null
+  readonly rootMargin = ''
+  readonly thresholds: readonly number[] = []
+
+  constructor(private readonly callback: IntersectionObserverCallback) {}
+
+  observe(target: Element) {
+    this.callback(
+      [{ isIntersecting: true, target } as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    )
+  }
+  unobserve() {}
+  disconnect() {}
+  takeRecords(): IntersectionObserverEntry[] {
+    return []
+  }
+}
+globalThis.IntersectionObserver ??=
+  ImmediateIntersectionObserver as unknown as typeof IntersectionObserver

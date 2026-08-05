@@ -13,6 +13,11 @@
  * The overlay used to sit on top and capture pointer events on each box; that
  * made selecting text nearly impossible, so hover and clicks are now resolved
  * from the text layer's pointer position via `blockAtPoint`.
+ *
+ * Rendering is lazy. A page only rasterises once it nears the viewport, and its
+ * bitmap is released when it moves far away: at HiDPI a 16-page document needs
+ * ~470 MB of canvas at 200% zoom, which exceeds the browser's budget. It then
+ * silently evicts bitmaps and the pages turn into black rectangles.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -33,6 +38,15 @@ interface PdfPageProps {
   onSelectBlock: (blockId: number) => void
 }
 
+// Render this far outside the viewport, so scrolling rarely meets a blank page.
+const RENDER_MARGIN = '150% 0px'
+// Release a bitmap once it is this much further away, leaving a hysteresis band
+// so a page sitting near the boundary does not thrash between the two states.
+const RELEASE_MARGIN = '400% 0px'
+// Cap the backing-store resolution. Beyond ~2x the extra pixels are invisible
+// but the memory cost is quadratic.
+const MAX_PIXEL_RATIO = 2
+
 export function PdfPage({
   pdf,
   pageNumber,
@@ -45,10 +59,61 @@ export function PdfPage({
 }: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textLayerRef = useRef<HTMLDivElement>(null)
+  const stackRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [error, setError] = useState<string | null>(null)
+  // Whether this page is close enough to the viewport to be worth rasterising.
+  const [near, setNear] = useState(false)
+
+  // Reserve the page's footprint before it renders, so the scroll height is
+  // stable and lazily-rendered pages do not make the document jump.
+  useEffect(() => {
+    let cancelled = false
+    void pdf.getPage(pageNumber).then((page) => {
+      if (cancelled) return
+      const viewport = page.getViewport({ scale })
+      setSize({ width: viewport.width, height: viewport.height })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [pdf, pageNumber, scale])
 
   useEffect(() => {
+    const stack = stackRef.current
+    if (!stack) return
+
+    const enter = new IntersectionObserver(
+      ([entry]) => entry?.isIntersecting && setNear(true),
+      { rootMargin: RENDER_MARGIN },
+    )
+    const leave = new IntersectionObserver(
+      ([entry]) => entry && !entry.isIntersecting && setNear(false),
+      { rootMargin: RELEASE_MARGIN },
+    )
+    enter.observe(stack)
+    leave.observe(stack)
+    return () => {
+      enter.disconnect()
+      leave.disconnect()
+    }
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const textLayer = textLayerRef.current
+
+    if (!near) {
+      // Freeing the backing store is the whole point: a zero-sized canvas costs
+      // nothing, and the text layer is rebuilt along with the bitmap.
+      if (canvas) {
+        canvas.width = 0
+        canvas.height = 0
+      }
+      textLayer?.replaceChildren()
+      return
+    }
+
     let cancelled = false
     // Render tasks must be cancelled on unmount or pdf.js warns and leaks.
     let renderTask: { cancel: () => void } | null = null
@@ -59,12 +124,12 @@ export function PdfPage({
         if (cancelled) return
 
         const viewport = page.getViewport({ scale })
-        const canvas = canvasRef.current
         const context = canvas?.getContext('2d')
         if (!canvas || !context) return
 
-        // Render at device resolution so text stays crisp on HiDPI screens.
-        const ratio = window.devicePixelRatio || 1
+        // Render at device resolution so text stays crisp on HiDPI screens,
+        // capped so a zoomed-in page does not exhaust the canvas budget.
+        const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO)
         canvas.width = Math.floor(viewport.width * ratio)
         canvas.height = Math.floor(viewport.height * ratio)
         canvas.style.width = `${viewport.width}px`
@@ -80,7 +145,6 @@ export function PdfPage({
         await task.promise
         if (cancelled) return
 
-        const textLayer = textLayerRef.current
         if (textLayer) {
           textLayer.replaceChildren()
           // pdf.js positions every span with calc(var(--scale-factor) * …px).
@@ -111,7 +175,7 @@ export function PdfPage({
       cancelled = true
       renderTask?.cancel()
     }
-  }, [pdf, pageNumber, scale])
+  }, [near, pdf, pageNumber, scale])
 
   /** Map a pointer position onto a paragraph, in normalised page coordinates. */
   const blockAt = (event: React.MouseEvent<HTMLDivElement>): Block | null => {
@@ -140,6 +204,8 @@ export function PdfPage({
     <div className="pdf-page" data-testid={`pdf-page-${pageNumber}`}>
       <div
         className="pdf-page__stack"
+        ref={stackRef}
+        data-rendered={near}
         style={{ width: size.width || undefined, height: size.height || undefined }}
       >
         <canvas ref={canvasRef} className="pdf-page__canvas" />

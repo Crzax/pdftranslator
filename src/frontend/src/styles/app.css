@@ -47,6 +47,17 @@ body {
   line-height: 1.6;
 }
 
+/* pdf.js's off-screen text-measuring canvas. It is an implementation detail
+   that must never contribute to layout. */
+body > canvas.hiddenCanvasElement {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  visibility: hidden;
+}
+
 h1 { font-size: 1.5rem; margin: 0 0 4px; }
 h2 { font-size: 1.15rem; margin: 0 0 8px; }
 h3 { font-size: 1rem; margin: 0; }
@@ -251,7 +262,17 @@ blockquote {
 
 /* --- reader --------------------------------------------------------------- */
 
-.reader { display: flex; flex-direction: column; height: 100vh; }
+.reader {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  /* The reader owns the viewport, so the window itself must not scroll: pdf.js
+     appends a measuring <canvas> to <body> and index.html leaves whitespace
+     text nodes there, which together pushed the document ~22px past 100vh and
+     exposed an empty strip below the panes. Scoped here rather than on <body>,
+     because the library and vocabulary pages do need to scroll. */
+  overflow: hidden;
+}
 
 .reader__toolbar {
   display: flex;
