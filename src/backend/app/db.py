@@ -33,6 +33,11 @@ async def _columns(conn, table: str) -> set[str]:
     return {row[1] for row in rows}
 
 
+async def _table_sql(conn, name: str) -> str | None:
+    stmt = text("SELECT sql FROM sqlite_master WHERE type='table' AND name=:n")
+    return (await conn.execute(stmt, {"n": name})).scalar()
+
+
 async def _migrate_legacy(conn) -> None:
     """Upgrade a pre-multi-user database in place.
 
@@ -91,12 +96,64 @@ async def _migrate_legacy(conn) -> None:
     await conn.execute(text("CREATE INDEX ix_documents_user_sha ON documents(user_id, sha256)"))
 
 
+async def _drop_stored_name_unique(conn) -> None:
+    """Re-parenting kept the old UNIQUE(stored_name) on `documents`.
+
+    Files are content-addressed and intentionally shared across users, so the
+    stored filename may repeat once a second user uploads the same PDF. The
+    column must be a plain index, not unique. SQLite cannot drop a table-level
+    UNIQUE constraint, so the table is rebuilt column-for-column.
+    """
+    tables = {
+        row[0]
+        for row in await conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))
+    }
+    if "documents" not in tables or "users" not in tables:
+        return
+    sql = await _table_sql(conn, "documents")
+    if sql is None or "UNIQUE (STORED_NAME)" not in sql.upper():
+        return
+
+    # Rebuild using the ORM definition (stored_name is a plain index there), so
+    # the new table keeps the correct PK and indexes but drops the stale UNIQUE.
+    # The UNIQUE(stored_name) autoindex cannot be dropped directly; renaming the
+    # whole table and dropping it carries the autoindex away with it.
+    from sqlalchemy.dialects import sqlite as sqlite_dialect
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    dialect = sqlite_dialect.dialect()
+    doc_table = Base.metadata.tables["documents"]
+
+    create_sql = str(CreateTable(doc_table).compile(dialect=dialect))
+    # Match columns by name, not position, in case the ORM reordered columns;
+    # backfill timestamp columns that may have been NULL in the old schema.
+    column_list = ", ".join(c.name for c in doc_table.columns)
+    select_list = ", ".join(
+        f"COALESCE({c.name}, CURRENT_TIMESTAMP)" if c.name in ("created_at", "updated_at")
+        else c.name
+        for c in doc_table.columns
+    )
+    await conn.execute(text("ALTER TABLE documents RENAME TO documents_old"))
+    await conn.execute(text(create_sql))
+    await conn.execute(
+        text(
+            f"INSERT INTO documents ({column_list}) "
+            f"SELECT {select_list} FROM documents_old"
+        )
+    )
+    await conn.execute(text("DROP TABLE documents_old"))
+    for index in doc_table.indexes:
+        index_sql = str(CreateIndex(index).compile(dialect=dialect))
+        await conn.execute(text(index_sql))
+
+
 async def init_db() -> None:
     """Create tables on first run. Enable WAL so reads never block the writer."""
     async with engine.begin() as conn:
         await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         await conn.exec_driver_sql("PRAGMA foreign_keys=ON")
         await _migrate_legacy(conn)
+        await _drop_stored_name_unique(conn)
         await conn.run_sync(Base.metadata.create_all)
 
 

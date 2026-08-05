@@ -105,3 +105,109 @@ async def test_fresh_database_gets_no_legacy_user(legacy_db):
     async with db_module.SessionLocal() as session:
         users = await session.execute(db_module.text("SELECT COUNT(*) FROM users"))
         assert users.scalar_one() == 0  # no legacy user is created
+
+
+@pytest.fixture
+def migrated_db_with_unique(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """A DB already migrated to multi-user, but documents still has
+    UNIQUE(stored_name) — the pre-fix layout that blocks shared files."""
+    data = tmp_path / "data"
+    data.mkdir()
+    conn = sqlite3.connect(data / "library.db")
+    conn.executescript(
+        """
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY,
+            username VARCHAR(64) NOT NULL UNIQUE,
+            password_hash VARCHAR(128) NOT NULL,
+            default_engine VARCHAR(32) DEFAULT 'google',
+            default_target_lang VARCHAR(16) DEFAULT 'zh-CN',
+            ai_base_url VARCHAR(512) DEFAULT '',
+            ai_api_key VARCHAR(512) DEFAULT '',
+            ai_model VARCHAR(128) DEFAULT 'gpt-4o-mini',
+            ai_translate_model VARCHAR(128) DEFAULT '',
+            ai_extra_headers TEXT DEFAULT '',
+            ai_auth_scheme VARCHAR(16) DEFAULT 'bearer',
+            created_at DATETIME,
+            updated_at DATETIME
+        );
+        CREATE TABLE documents (
+            id INTEGER NOT NULL,
+            title VARCHAR(512) NOT NULL,
+            filename VARCHAR(512) NOT NULL,
+            stored_name VARCHAR(128) NOT NULL,
+            file_size INTEGER DEFAULT 0,
+            sha256 VARCHAR(64) NOT NULL,
+            page_count INTEGER DEFAULT 0,
+            author VARCHAR(512),
+            parse_status VARCHAR(16) DEFAULT 'pending',
+            parse_error TEXT,
+            translate_status VARCHAR(16) DEFAULT 'none',
+            translated_blocks INTEGER DEFAULT 0,
+            translate_error TEXT,
+            translate_engine VARCHAR(32),
+            target_lang VARCHAR(16),
+            last_read_page INTEGER DEFAULT 1,
+            last_opened_at DATETIME,
+            created_at DATETIME,
+            updated_at DATETIME,
+            user_id INTEGER NOT NULL,
+            PRIMARY KEY (id),
+            UNIQUE (stored_name)
+        );
+        """
+    )
+    conn.execute(
+        "INSERT INTO users (username, password_hash) VALUES "
+        "('u1', 'x'), ('u2', 'x')"
+    )
+    # One user owns a content-addressed file.
+    conn.execute(
+        "INSERT INTO documents (user_id, title, filename, stored_name, sha256, "
+        "file_size, page_count, created_at, updated_at) "
+        "VALUES (1, 'a', 'a.pdf', 'hash.pdf', 'h', 1, 1, "
+        "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setenv("DATA_DIR", str(data))
+    from app import config
+
+    config.get_settings.cache_clear()
+
+    from app import db as db_module
+
+    importlib.reload(db_module)
+    return db_module
+
+
+async def test_stored_name_unique_is_dropped_for_shared_files(migrated_db_with_unique):
+    """After the migration, a second user may reference the same hash-named PDF."""
+    db_module = migrated_db_with_unique
+    await db_module.init_db()
+
+    from app.models import Document
+
+    async with db_module.SessionLocal() as session:
+        # A different user importing the same file must not hit a UNIQUE clash.
+        session.add(
+            Document(
+                user_id=2,
+                title="b",
+                filename="b.pdf",
+                stored_name="hash.pdf",
+                sha256="h",
+            )
+        )
+        await session.commit()
+        docs = await session.execute(db_module.text("SELECT COUNT(*) FROM documents"))
+        assert docs.scalar_one() == 2  # both rows survive the rebuild
+
+    # The rebuilt table must no longer enforce global uniqueness on stored_name.
+    stmt = db_module.text(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='documents'"
+        " AND sql LIKE '%UNIQUE (stored_name)%'"
+    )
+    async with db_module.SessionLocal() as session:
+        assert (await session.execute(stmt)).scalar_one() == 0
