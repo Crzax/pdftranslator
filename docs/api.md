@@ -332,11 +332,18 @@ curl -F "file=@paper.pdf" http://localhost:8080/api/documents
   "ai_key_set": true,
   "ai_auth_scheme": "bearer",
   "ai_extra_headers": "",
-  "proxy": null
+  "proxy": null,
+  "allow_global_ai": false,
+  "use_global_ai": false
 }
 ```
 
 `PUT` 接受上述字段的任意子集，外加只写的 `ai_api_key`。**密钥永不回显**，只通过 `ai_key_set` 反映是否已配置。改动只写入当前登录账号，立即生效、无需重启。
+
+`allow_global_ai` 表示管理员是否授权了当前账号使用共享的全局 AI 配置（管理员恒为 `true`）；
+`use_global_ai` 是当前账号是否选用全局配置的开关。当 `use_global_ai` 为 `true` 时，服务端
+内部解析到全局配置，但 `ai_base_url` / `ai_model` 等字段会对该用户返回空字符串——
+**全局配置的细节不会回显给用户**。AI 接口配置不在 `.env`。
 
 **对接自定义鉴权的网关**：部分内部网关不用 Bearer Token，而要求若干自定义
 请求头。此时把 `ai_auth_scheme` 设为 `"none"`（不再发送 `Authorization`），

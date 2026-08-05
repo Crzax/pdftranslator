@@ -41,7 +41,9 @@ User ──1:N──> Document ──1:N──> Block ──1:N──> BlockTran
   │              ├──1:N──> ChatMessage          助手会话
   └──1:N──> VocabularyEntry      单词本（文档删除后置空，生词保留）
 
-TranslationCache                   划词翻译的内容寻址缓存（独立表）
+GlobalConfig (单行 id=1)      管理员维护：注册开关 + 共享 AI 全局配置
+EmailCode / PasswordReset     邮箱验证码与密码重置令牌（哈希存储、单次有效）
+TranslationCache              划词翻译的内容寻址缓存（独立表）
 ```
 
 多用户设计：`Document` / `VocabularyEntry` 带 `user_id`，其余子表（Block、
@@ -64,13 +66,20 @@ BlockTranslation、DocumentSummary、ChatMessage）经其 Document 归属到用�
 服务层据此过滤查询；访问他人文档/单词返回 `404`，而不是越权。
 
 **AI 配置隔离**：每个账号的 `base_url` / `api_key` / `model` / 请求头 /
-`auth_scheme` 存在 `User` 行上。`app/user_config.py` 用一个 contextvar 暴露
-当前请求的 `UserConfig`，`AIClient` / 引擎注册表 / 翻译编排都从它读配置，而
-不再读全局 `runtime.json`。`asyncio.create_task` 会复制当前 context，因此后台
-的文档翻译任务也能拿到发起者账号的 AI 配置。
+`auth_scheme` 存在 `User` 行上，另有 `allow_global_ai` / `use_global_ai` 两个
+开关控制是否可用共享的全局 AI 配置。管理员维护的全局配置存在 `global_config`
+表（含注册开关）。`app/user_config.py` 用一个 contextvar 暴露当前请求的
+`UserConfig`，`AIClient` / 引擎注册表 / 翻译编排都从它读配置——**不再读
+`runtime.json`，也不读环境变量的 AI 字段**。`asyncio.create_task` 会复制当前
+context，因此后台的文档翻译任务也能拿到发起者账号的 AI 配置。
 
-`CurrentUser` 依赖在请求上下文里 `set_user_config(user)`，把账号配置注入到
-contextvar；`GET/PUT /api/settings` 读写的是当前账号的 `User` 行。
+解析规则：账号自己的 AI 字段非空则用之；否则仅当「管理员授权（或本身就是
+管理员）且用户勾选 `use_global_ai`」时回退到 `global_config` 表；否则为空。
+全局配置的细节（密钥 / base_url）**不回显给用户**，设置页只显示开关。
+
+`CurrentUser` 依赖在请求上下文里 `set_user_config(user, global_config)`，把账号
+配置与全局配置注入到 contextvar；`GET/PUT /api/settings` 读写当前账号的 `User` 行，
+`GET/PUT /api/admin/config` 只允许管理员读写全局配置与用户授权。
 
 ## 核心流程
 

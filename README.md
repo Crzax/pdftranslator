@@ -39,7 +39,7 @@
 ```bash
 git clone git@github.com:Crzax/pdftranslator.git
 cd pdftranslator
-cp .env.example .env      # 可选：填 AI 接口、代理、上传上限
+cp .env.example .env      # 可选：管理员账号、SMTP 邮箱、代理等
 docker compose up -d --build
 ```
 
@@ -79,11 +79,6 @@ API 文档见 <http://localhost:8000/docs>。
 | `DATA_DIR` | `./data` | PDF 与 SQLite 数据库存放目录 |
 | `DEFAULT_ENGINE` | `google` | 默认引擎：`google` / `bing` / `mymemory` / `ai` |
 | `DEFAULT_TARGET_LANG` | `zh-CN` | 默认目标语言 |
-| `AI_BASE_URL` | — | OpenAI 兼容接口地址，如 `https://integrate.api.nvidia.com/v1` |
-| `AI_API_KEY` | — | 接口密钥；也可在应用内「设置」页填写 |
-| `AI_MODEL` | `gpt-4o-mini` | 使用的模型名 |
-| `AI_AUTH_SCHEME` | `bearer` | 置为 `none` 则不发送 `Authorization`，改用自定义请求头 |
-| `AI_EXTRA_HEADERS` | — | 自定义请求头，`名称: 值`，多个用 `|` 分隔 |
 | `AUTH_SECRET` | — | 会话签名密钥；留空则自动生成并存入 `DATA_DIR/secret.key` |
 | `ADMIN_USERNAME` | — | 管理员账号；用该凭据登录即自动成为管理员 |
 | `ADMIN_PASSWORD` | — | 管理员密码 |
@@ -94,6 +89,9 @@ API 文档见 <http://localhost:8000/docs>。
 | `WEB_PORT` | `8080` | 网页对外端口（compose） |
 | `HTTPS_PROXY` | — | 出网代理，国内访问 Google 时可能需要 |
 | `MAX_UPLOAD_MB` | `100` | 单文件上传上限，nginx 会自动跟随 |
+
+**AI 接口配置不在 `.env`**：每个账号在应用内「设置」页填写自己的 `base_url` / `api_key` / 模型等；
+管理员可在「管理」页维护一份全局 AI 配置并按用户授权。`.env` 只负责服务级配置（上表）。
 
 **AI 接口兼容性**：任何暴露 `/chat/completions` 的服务都可以，包括 OpenAI、NVIDIA NIM、DeepSeek、Moonshot、SiliconFlow、以及本地的 Ollama / vLLM。每个账号在「设置」页填写自己的 `base_url` + `api_key` 即可启用 AI 翻译与小助手；不填则免费引擎照常工作，仅 AI 功能不可用。
 
