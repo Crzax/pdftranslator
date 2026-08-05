@@ -49,4 +49,6 @@ def test_dockerfile_installs_from_requirements():
     dockerfile = (BACKEND_ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "requirements.txt" in dockerfile
     # Non-root is a deployment requirement, not an accident; keep it enforced.
-    assert "USER appuser" in dockerfile
+    # The entrypoint fixes /data ownership as root, then drops to appuser.
+    entrypoint = (BACKEND_ROOT / "docker-entrypoint.sh").read_text(encoding="utf-8")
+    assert "USER appuser" in dockerfile or "su -s /bin/sh appuser" in entrypoint
