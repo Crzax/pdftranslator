@@ -88,7 +88,7 @@ export function LibraryPage() {
         <nav className="library__nav">
           <Link to="/vocabulary">单词本</Link>
           <Link to="/settings">设置</Link>
-          <LogoutLink />
+          <SessionNav />
         </nav>
       </header>
 
@@ -167,19 +167,31 @@ export function LibraryPage() {
   )
 }
 
-/** Multi-user app: a session always exists, so the logout link always shows. */
-function LogoutLink() {
+/** Session-aware header actions: admin console (when admin) + logout. */
+function SessionNav() {
+  const [isAdmin, setIsAdmin] = useState(false)
+
+  useEffect(() => {
+    void api
+      .getAuthStatus()
+      .then((s) => setIsAdmin(s.is_admin))
+      .catch(() => setIsAdmin(false))
+  }, [])
+
   return (
-    <button
-      type="button"
-      className="library__logout"
-      onClick={async () => {
-        await api.logout()
-        window.location.reload()
-      }}
-    >
-      退出登录
-    </button>
+    <>
+      {isAdmin && <Link to="/admin">管理</Link>}
+      <button
+        type="button"
+        className="library__logout"
+        onClick={async () => {
+          await api.logout()
+          window.location.reload()
+        }}
+      >
+        退出登录
+      </button>
+    </>
   )
 }
 

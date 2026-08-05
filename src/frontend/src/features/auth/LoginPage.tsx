@@ -57,7 +57,25 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
           📖
         </div>
         <h1 className="login__title">PDF 翻译阅读器</h1>
-        <p className="login__subtitle">{isLogin ? '登录以继续' : '注册一个新账号'}</p>
+        <p className="login__subtitle">多用户 · 数据与 AI 配置各自隔离</p>
+
+        <div className="login__tabs" role="tablist">
+          {(['login', 'register'] as Mode[]).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              className={`login__tab${mode === m ? ' login__tab--active' : ''}`}
+              onClick={() => {
+                setMode(m)
+                setError(null)
+              }}
+            >
+              {m === 'login' ? '登录' : '注册'}
+            </button>
+          ))}
+        </div>
 
         <input
           ref={inputRef}
@@ -84,22 +102,11 @@ export function LoginPage({ onAuthenticated }: LoginPageProps) {
 
         {/* Reserve the row so the card does not jump when an error appears. */}
         <p className="login__error" role="alert">
-          {error ?? ' '}
+          {error ?? ' '}
         </p>
 
         <button className="login__submit" type="submit" disabled={!username || !password || submitting}>
-          {submitting ? '请稍候…' : isLogin ? '登录' : '注册'}
-        </button>
-
-        <button
-          type="button"
-          className="login__toggle"
-          onClick={() => {
-            setMode(isLogin ? 'register' : 'login')
-            setError(null)
-          }}
-        >
-          {isLogin ? '没有账号？去注册' : '已有账号？去登录'}
+          {submitting ? '请稍候…' : isLogin ? '登录' : '创建账号'}
         </button>
       </form>
     </div>

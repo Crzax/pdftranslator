@@ -12,6 +12,7 @@ DocumentSummary, ChatMessage) scope through their Document.
 from datetime import UTC, datetime
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Float,
     ForeignKey,
@@ -47,19 +48,48 @@ class User(TimestampMixin, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(128))
+    # "admin" | "user". Only admins may read/write the global configuration.
+    role: Mapped[str] = mapped_column(String(16), default="user")
+    # Disabled accounts cannot log in.
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
-    # Per-user defaults & AI endpoint; env Settings supply the fallbacks.
-    default_engine: Mapped[str] = mapped_column(String(32), default="google")
-    default_target_lang: Mapped[str] = mapped_column(String(16), default="zh-CN")
+    # Per-user defaults & AI endpoint. Blank means "not configured"; admins fall
+    # back to the global config, regular users must fill these in themselves.
+    default_engine: Mapped[str] = mapped_column(String(32), default="")
+    default_target_lang: Mapped[str] = mapped_column(String(16), default="")
     ai_base_url: Mapped[str] = mapped_column(String(512), default="")
     ai_api_key: Mapped[str] = mapped_column(String(512), default="")
-    ai_model: Mapped[str] = mapped_column(String(128), default="gpt-4o-mini")
+    ai_model: Mapped[str] = mapped_column(String(128), default="")
     ai_translate_model: Mapped[str] = mapped_column(String(128), default="")
     ai_extra_headers: Mapped[str] = mapped_column(Text, default="")
     ai_auth_scheme: Mapped[str] = mapped_column(String(16), default="bearer")
 
     documents: Mapped[list["Document"]] = relationship(back_populates="owner")
     vocabulary: Mapped[list["VocabularyEntry"]] = relationship(back_populates="owner")
+
+
+class GlobalConfig(Base):
+    """Singleton row (id=1) of administrator-controlled global settings.
+
+    Registration switch and the AI defaults that admins may edit at runtime,
+    equivalent to editing `.env`. Regular users never inherit these AI values —
+    they must configure their own account.
+    """
+
+    __tablename__ = "global_config"
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    # When false, the register endpoint refuses new sign-ups.
+    registration_open: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    default_engine: Mapped[str] = mapped_column(String(32), default="google")
+    default_target_lang: Mapped[str] = mapped_column(String(16), default="zh-CN")
+    ai_base_url: Mapped[str] = mapped_column(String(512), default="")
+    ai_api_key: Mapped[str] = mapped_column(String(512), default="")
+    ai_model: Mapped[str] = mapped_column(String(128), default="")
+    ai_translate_model: Mapped[str] = mapped_column(String(128), default="")
+    ai_extra_headers: Mapped[str] = mapped_column(Text, default="")
+    ai_auth_scheme: Mapped[str] = mapped_column(String(16), default="bearer")
 
 
 class Document(TimestampMixin, Base):

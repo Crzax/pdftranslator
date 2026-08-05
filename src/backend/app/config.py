@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     # persisted in `DATA_DIR/secret.key` so sessions survive restarts.
     auth_secret: str = ""
 
+    # The bootstrap admin account. Logging in with these credentials promotes
+    # the matching user to admin (or creates it on first login).
+    admin_username: str = ""
+    admin_password: str = ""
+
     http_proxy: str = ""
     https_proxy: str = ""
 

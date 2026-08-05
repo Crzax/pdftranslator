@@ -157,10 +157,7 @@ def migrated_db_with_unique(tmp_path, monkeypatch: pytest.MonkeyPatch):
         );
         """
     )
-    conn.execute(
-        "INSERT INTO users (username, password_hash) VALUES "
-        "('u1', 'x'), ('u2', 'x')"
-    )
+    conn.execute("INSERT INTO users (username, password_hash) VALUES ('u1', 'x'), ('u2', 'x')")
     # One user owns a content-addressed file.
     conn.execute(
         "INSERT INTO documents (user_id, title, filename, stored_name, sha256, "

@@ -129,22 +129,48 @@ async def _drop_stored_name_unique(conn) -> None:
     # backfill timestamp columns that may have been NULL in the old schema.
     column_list = ", ".join(c.name for c in doc_table.columns)
     select_list = ", ".join(
-        f"COALESCE({c.name}, CURRENT_TIMESTAMP)" if c.name in ("created_at", "updated_at")
+        f"COALESCE({c.name}, CURRENT_TIMESTAMP)"
+        if c.name in ("created_at", "updated_at")
         else c.name
         for c in doc_table.columns
     )
     await conn.execute(text("ALTER TABLE documents RENAME TO documents_old"))
     await conn.execute(text(create_sql))
     await conn.execute(
-        text(
-            f"INSERT INTO documents ({column_list}) "
-            f"SELECT {select_list} FROM documents_old"
-        )
+        text(f"INSERT INTO documents ({column_list}) SELECT {select_list} FROM documents_old")
     )
     await conn.execute(text("DROP TABLE documents_old"))
     for index in doc_table.indexes:
         index_sql = str(CreateIndex(index).compile(dialect=dialect))
         await conn.execute(text(index_sql))
+
+
+async def _add_users_columns(conn) -> None:
+    """Backfill the `users` table with `role`/`is_active` (added later).
+
+    Existing rows predate these columns; SQLite's ALTER TABLE can only add one
+    column at a time and has no NOT NULL without a server-side default, so each
+    is added as nullable then normalized via the ORM defaults on next write.
+    """
+    tables = {
+        row[0]
+        for row in await conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))
+    }
+    if "users" not in tables:
+        return  # fresh DB: create_all builds the full schema below.
+    cols = await _columns(conn, "users")
+    if "role" not in cols:
+        await conn.execute(text("ALTER TABLE users ADD COLUMN role VARCHAR(16) DEFAULT 'user'"))
+    if "is_active" not in cols:
+        await conn.execute(text("ALTER TABLE users ADD COLUMN is_active BOOLEAN DEFAULT 1"))
+    # System accounts created by the legacy migration may have NULL timestamps.
+    await conn.execute(
+        text(
+            "UPDATE users SET created_at = COALESCE(created_at, CURRENT_TIMESTAMP), "
+            "updated_at = COALESCE(updated_at, CURRENT_TIMESTAMP) "
+            "WHERE created_at IS NULL OR updated_at IS NULL"
+        )
+    )
 
 
 async def init_db() -> None:
@@ -154,6 +180,7 @@ async def init_db() -> None:
         await conn.exec_driver_sql("PRAGMA foreign_keys=ON")
         await _migrate_legacy(conn)
         await _drop_stored_name_unique(conn)
+        await _add_users_columns(conn)
         await conn.run_sync(Base.metadata.create_all)
 
 

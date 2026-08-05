@@ -64,10 +64,11 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     # Imported here so `create_app` stays the single wiring point.
-    from app.api import assistant, documents, translate, vocabulary
+    from app.api import admin, assistant, documents, translate, vocabulary
     from app.api import auth as auth_router
 
     app.include_router(auth_router.router)
+    app.include_router(admin.router)
     app.include_router(documents.router)
     app.include_router(translate.router)
     app.include_router(vocabulary.router)

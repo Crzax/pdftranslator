@@ -28,7 +28,7 @@
 ### `GET /api/auth/status`
 
 ```json
-{ "required": true, "authenticated": false }
+{ "required": true, "authenticated": false, "is_admin": false }
 ```
 
 ### `POST /api/auth/register`
@@ -38,7 +38,8 @@
 ```
 
 创建账号并直接下发会话 Cookie，返回 `201`。用户名须为字母数字及 `_.-`，
-密码至少 6 位；用户名已占用返回 `409`。
+密码至少 6 位；用户名已占用返回 `409`。当注册被管理员关闭时返回 `403`；
+但用 `ADMIN_USERNAME`/`ADMIN_PASSWORD` 登录/注册不受此限制。
 
 ### `POST /api/auth/login`
 
@@ -46,8 +47,9 @@
 { "username": "alice", "password": "你的密码" }
 ```
 
-成功返回 `200` 并下发 Cookie；用户名或密码错误返回 `401`
-（`detail: "用户名或密码错误"`）。
+成功返回 `200` 并下发 Cookie；用户名或密码错误、账号被停用返回 `401`
+（`detail: "用户名或密码错误"`）。若用户名与密码匹配 `.env` 的
+`ADMIN_USERNAME`/`ADMIN_PASSWORD`，该账号会被提升为管理员（不存在则创建）。
 
 ### `POST /api/auth/logout`
 
@@ -58,6 +60,29 @@
 文档、单词本、AI 助手会话、以及「设置」页的 AI 配置（base_url / 密钥 / 模型 /
 请求头）全部按账号隔离。A 用户的文档与配置对 B 用户不可见；`PUT /api/settings`
 只改当前登录账号的配置。
+
+**AI 隔离**：普通用户必须自填 AI 配置，**不会**继承环境变量或全局默认
+（避免共享配额被打爆）。仅管理员会回退到全局默认。
+
+---
+
+## 管理员
+
+以下接口仅 `role == "admin"` 可用（否则返回 `403`）。
+
+### 用户管理
+
+- `GET /api/admin/users` — 用户列表（含文档数）
+- `POST /api/admin/users` — 添加用户，`{ username, password, role? }`
+- `PATCH /api/admin/users/{id}` — `{ is_active?, role? }`，启停或改角色
+- `DELETE /api/admin/users/{id}` — 删除用户及其文档
+
+### 全局配置（注册开关 + AI 默认）
+
+- `GET /api/admin/config`
+- `PUT /api/admin/config` — 可改 `registration_open` 及 AI 默认字段
+  （`ai_base_url` / `ai_api_key` / `ai_model` / `ai_auth_scheme` /
+  `ai_extra_headers`）。这些是管理员的全局回退，普通用户不继承。
 
 ---
 

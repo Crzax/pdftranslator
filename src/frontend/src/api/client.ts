@@ -85,6 +85,7 @@ export interface AuthStatus {
   /** Always true for this multi-user app. */
   required: boolean
   authenticated: boolean
+  is_admin: boolean
 }
 
 export const getAuthStatus = () => request<AuthStatus>('/auth/status')
@@ -102,6 +103,45 @@ export const register = (username: string, password: string) =>
   })
 
 export const logout = () => request<void>('/auth/logout', { method: 'POST' })
+
+// --- admin ------------------------------------------------------------------
+
+export interface AdminUser {
+  id: number
+  username: string
+  role: 'admin' | 'user'
+  is_active: boolean
+  document_count: number
+  created_at: string
+}
+
+export interface GlobalConfig {
+  registration_open: boolean
+  default_engine: string
+  default_target_lang: string
+  ai_base_url: string
+  ai_model: string
+  ai_key_set: boolean
+  ai_extra_headers: string
+  ai_auth_scheme: string
+}
+
+export const listAdminUsers = () => request<AdminUser[]>('/admin/users')
+
+export const createAdminUser = (payload: { username: string; password: string; role?: string }) =>
+  request<AdminUser>('/admin/users', { method: 'POST', body: JSON.stringify(payload) })
+
+export const updateAdminUser = (
+  id: number,
+  patch: { is_active?: boolean; role?: string },
+) => request<AdminUser>(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+
+export const deleteAdminUser = (id: number) =>
+  request<void>(`/admin/users/${id}`, { method: 'DELETE' })
+
+export const getGlobalConfig = () => request<GlobalConfig>('/admin/config')
+export const updateGlobalConfig = (patch: Partial<GlobalConfig> & { ai_api_key?: string }) =>
+  request<GlobalConfig>('/admin/config', { method: 'PUT', body: JSON.stringify(patch) })
 
 // --- library ---------------------------------------------------------------
 

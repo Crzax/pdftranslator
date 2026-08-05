@@ -21,14 +21,14 @@ def _fresh(api: httpx.AsyncClient) -> httpx.AsyncClient:
 async def test_status_reports_unauthenticated_by_default(api: httpx.AsyncClient):
     async with _fresh(api) as fresh:
         body = (await fresh.get("/api/auth/status")).json()
-        assert body == {"required": True, "authenticated": False}
+        assert body == {"required": True, "authenticated": False, "is_admin": False}
         assert (await fresh.get("/api/documents")).status_code == 401
 
 
 async def test_register_creates_a_session(api: httpx.AsyncClient):
     response = await _register(api)
     assert response.status_code == 201
-    assert response.json() == {"required": True, "authenticated": True}
+    assert response.json() == {"required": True, "authenticated": True, "is_admin": False}
     assert (await api.get("/api/auth/status")).json()["authenticated"] is True
     assert (await api.get("/api/documents")).status_code == 200
 
@@ -106,7 +106,8 @@ async def test_settings_are_per_user(api: httpx.AsyncClient):
 
     async with _fresh(api) as other:
         await other.post("/api/auth/register", json={"username": "u4", "password": "secret123"})
-        assert (await other.get("/api/settings")).json()["ai_model"] == "gpt-4o-mini"
+        # A regular user starts blank: they never inherit the shared AI defaults.
+        assert (await other.get("/api/settings")).json()["ai_model"] == ""
 
 
 # --- custom AI headers -----------------------------------------------------

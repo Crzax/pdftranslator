@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth
 from app.db import get_session
-from app.models import User
+from app.models import GlobalConfig, User
 from app.user_config import set_user_config
 
 
@@ -18,11 +18,13 @@ async def get_current_user(request: Request, session: AsyncSession = Depends(get
     if user_id is None:
         raise HTTPException(status_code=401, detail="请先登录")
     user = await session.get(User, user_id)
-    if user is None:
+    if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="请先登录")
     # Install the user's settings on a contextvar so services and background
-    # tasks (which copy the context) resolve per-user AI config.
-    set_user_config(user)
+    # tasks (which copy the context) resolve per-user AI config. Admins need the
+    # global config as their fallback.
+    global_config = await session.get(GlobalConfig, 1)
+    set_user_config(user, global_config)
     return user
 
 

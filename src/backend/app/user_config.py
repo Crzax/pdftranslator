@@ -5,6 +5,11 @@ multi-user they belong to the logged-in account, so they are stored on the User
 row and exposed here per-request. The env-backed `Settings` still supplies the
 immutable defaults and the proxy.
 
+Isolation rule: regular users never inherit the shared AI endpoint — they must
+configure their own account. Only admins fall back to the administrator-edited
+global config, then to env. Engine defaults (free engines) are safe to inherit
+for everyone.
+
 A contextvar is used instead of threading a config object through every call
 site. `asyncio.create_task` copies the current context, so background document
 translation jobs started inside a request see the caller's settings too.
@@ -15,7 +20,7 @@ from __future__ import annotations
 from contextvars import ContextVar
 
 from app.config import get_settings
-from app.models import User
+from app.models import GlobalConfig, User
 
 _current: ContextVar[UserConfig | None] = ContextVar("current_user_config", default=None)
 
@@ -23,14 +28,29 @@ _current: ContextVar[UserConfig | None] = ContextVar("current_user_config", defa
 class UserConfig:
     """Read-only view of one user's mutable settings."""
 
-    def __init__(self, user: User | None) -> None:
+    def __init__(self, user: User | None, global_config: GlobalConfig | None = None) -> None:
         self._user = user
+        self._global = global_config
 
     def _value(self, attr: str) -> str:
         if self._user is not None:
-            value = getattr(self._user, attr)
-            if value:
-                return str(value)
+            own = getattr(self._user, attr)
+            if own:
+                return str(own)
+        return str(getattr(get_settings(), attr))
+
+    def _ai_value(self, attr: str) -> str:
+        """AI fields: blank unless the user set them, or they are an admin."""
+        if self._user is not None:
+            own = getattr(self._user, attr)
+            if own:
+                return str(own)
+            is_admin = getattr(self._user, "role", "user") == "admin"
+            if is_admin and self._global is not None:
+                shared = getattr(self._global, attr)
+                if shared:
+                    return str(shared)
+            return ""
         return str(getattr(get_settings(), attr))
 
     @property
@@ -43,31 +63,30 @@ class UserConfig:
 
     @property
     def ai_base_url(self) -> str:
-        return str(self._value("ai_base_url")).rstrip("/")
+        return self._ai_value("ai_base_url").rstrip("/")
 
     @property
     def ai_api_key(self) -> str:
-        return self._value("ai_api_key")
+        return self._ai_value("ai_api_key")
 
     @property
     def ai_model(self) -> str:
-        return self._value("ai_model")
+        return self._ai_value("ai_model")
 
     @property
     def ai_translate_model(self) -> str:
         """Cheaper model for bulk translation; falls back to `ai_model`."""
-        if self._user is not None and self._user.ai_translate_model:
-            return self._user.ai_translate_model
-        return get_settings().ai_translate_model or self.ai_model
+        value = self._ai_value("ai_translate_model")
+        return value or self.ai_model
 
     @property
     def ai_auth_scheme(self) -> str:
-        return self._value("ai_auth_scheme").lower()
+        return self._ai_value("ai_auth_scheme").lower()
 
     @property
     def ai_extra_headers_raw(self) -> str:
         """The raw "Name: value" lines, for echo-back in the settings UI."""
-        return self._value("ai_extra_headers")
+        return self._ai_value("ai_extra_headers")
 
     @property
     def ai_extra_headers(self) -> dict[str, str]:
@@ -82,9 +101,14 @@ class UserConfig:
                 headers[name] = value
         return headers
 
+    @property
+    def registration_open(self) -> bool:
+        """Whether new sign-ups are allowed (admin-controlled)."""
+        return self._global.registration_open if self._global is not None else True
 
-def set_user_config(user: User | None) -> None:
-    _current.set(UserConfig(user))
+
+def set_user_config(user: User | None, global_config: GlobalConfig | None = None) -> None:
+    _current.set(UserConfig(user, global_config))
 
 
 def get_user_config() -> UserConfig:

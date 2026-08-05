@@ -28,6 +28,9 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # Session-signing secret. Auto-generated under DATA_DIR when empty.
       AUTH_SECRET: ${AUTH_SECRET:-}
+      # Bootstrap administrator account.
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       AI_EXTRA_HEADERS: ${AI_EXTRA_HEADERS:-}
       AI_AUTH_SCHEME: ${AI_AUTH_SCHEME:-bearer}
       # nginx is the only client, so it is also the only allowed origin.
