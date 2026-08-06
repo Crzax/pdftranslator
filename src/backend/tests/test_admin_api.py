@@ -287,3 +287,47 @@ async def test_global_ai_grant_and_opt_in(api: httpx.AsyncClient, monkeypatch):
             assert settings["ai_base_url"] == ""
     finally:
         await admin.aclose()
+
+
+async def test_global_ai_overrides_user_auth_scheme(api: httpx.AsyncClient, monkeypatch):
+    """A user's own ai_auth_scheme default ("bearer") must not mask the global
+    "none" once they opt in — otherwise the AI endpoint looks unconfigured."""
+    from sqlalchemy import select as sa_select
+
+    from app.db import SessionLocal
+    from app.models import GlobalConfig, User
+
+    admin = await _admin_client(api, monkeypatch)
+    try:
+        await admin.put(
+            "/api/admin/config",
+            json={
+                "ai_base_url": "https://global.example.com/v1",
+                "ai_model": "global-model",
+                "ai_auth_scheme": "none",
+                "ai_extra_headers": "X-Token: secret",
+            },
+        )
+        created = await admin.post(
+            "/api/admin/users", json={"username": "scheme-user", "password": "pass123456"}
+        )
+        user_id = created.json()["id"]
+        await admin.patch(f"/api/admin/users/{user_id}", json={"allow_global_ai": True})
+        async with _fresh(api) as user:
+            await user.post(
+                "/api/auth/login", json={"username": "scheme-user", "password": "pass123456"}
+            )
+            await user.put("/api/settings", json={"use_global_ai": True})
+
+        async with SessionLocal() as s:
+            user_row = await s.scalar(sa_select(User).where(User.username == "scheme-user"))
+            global_cfg = await s.get(GlobalConfig, 1)
+            from app.user_config import UserConfig
+
+            cfg = UserConfig(user_row, global_cfg)
+        # The user's default "bearer" must NOT shadow the global "none".
+        assert cfg.ai_auth_scheme == "none"
+        assert cfg.ai_extra_headers_raw == "X-Token: secret"
+        assert cfg.ai_base_url == "https://global.example.com/v1"
+    finally:
+        await admin.aclose()
