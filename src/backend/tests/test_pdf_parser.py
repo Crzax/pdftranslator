@@ -2,9 +2,10 @@
 
 from pathlib import Path
 
+import fitz
 import pytest
 
-from app.pdf.parser import parse_pdf
+from app.pdf.parser import body_font_size, parse_pdf
 
 
 @pytest.fixture(scope="module")
@@ -101,3 +102,39 @@ def test_corrupt_file_reports_a_readable_error(tmp_path: Path):
     broken.write_bytes(b"not a pdf at all")
     with pytest.raises(ValueError):
         parse_pdf(broken)
+
+
+def _build_multi_page_pdf(path: Path, pages: int = 30) -> None:
+    """A document longer than the font-size sampling window, uniform body size."""
+    doc = fitz.open()
+    for n in range(pages):
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((72, 90), f"Chapter {n + 1}", fontsize=16)
+        page.insert_text(
+            (72, 130),
+            "Body text with a machine learning method and its evaluation.",
+            fontsize=11,
+        )
+    doc.save(str(path))
+    doc.close()
+
+
+def test_body_font_size_samples_only_the_first_pages(tmp_path: Path, monkeypatch):
+    """Measuring body size must not scan the whole document — that would make
+    the first-page-ready fast path crawl for large PDFs."""
+    pdf = tmp_path / "big.pdf"
+    _build_multi_page_pdf(pdf)
+
+    extracted: list[int] = []
+
+    import app.pdf.parser as parser
+
+    original = parser._extract_raw_blocks
+
+    def spy(page):
+        extracted.append(page.number)
+        return original(page)
+
+    monkeypatch.setattr(parser, "_extract_raw_blocks", spy)
+    assert body_font_size(pdf) == 11.0
+    assert max(extracted) < parser._BODY_FONT_SAMPLE_PAGES

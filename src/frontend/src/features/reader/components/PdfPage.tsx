@@ -68,7 +68,10 @@ export interface AnnotationRect {
   note: string
 }
 
-const RENDER_MARGIN = '150% 0px'
+// Start rasterising a page while it is still ~2.5 viewports away so scrolling
+// into it is seamless; any further and the bitmap is likely to have been
+// released by the time it arrives. The exact value is a memory/feel trade-off.
+const RENDER_MARGIN = '250% 0px'
 // Release a bitmap once it is this much further away, leaving a hysteresis band
 // so a page sitting near the boundary does not thrash between the two states.
 const RELEASE_MARGIN = '400% 0px'

@@ -22,6 +22,10 @@ import fitz
 
 # A block shorter than this is treated as a label or page artefact, not prose.
 _MIN_BLOCK_CHARS = 2
+# How many pages `body_font_size` samples. Body text size stabilises within the
+# first few pages, and scanning the whole document just to measure it would
+# defeat the first-page-is-ready fast path for large PDFs.
+_BODY_FONT_SAMPLE_PAGES = 20
 # Fraction of page height within which a block is considered header/footer noise.
 _MARGIN_BAND = 0.04
 # A gap between two blocks wider than this (relative to font size) breaks a merge.
@@ -294,10 +298,11 @@ def _read_doc_meta(
 
 
 def body_font_size(path: str | Path) -> float:
-    """Single pass over the whole PDF to measure its body font size.
+    """Measure the body font size from a sample of the first pages.
 
-    Used as the baseline for classifying headings vs body text. Cheap because
-    it only walks the raw blocks; no per-block geometry is computed.
+    Used as the baseline for classifying headings vs body text. Only the first
+    `_BODY_FONT_SAMPLE_PAGES` pages are scanned — enough for the size to
+    stabilise — so a large PDF does not pay for a full pass just to measure it.
     """
     doc = fitz.open(path)
     try:
@@ -305,6 +310,8 @@ def body_font_size(path: str | Path) -> float:
             raise ValueError("PDF 已加密，请先解除密码保护后再导入")
         all_blocks: list[_RawBlock] = []
         for page in doc:
+            if page.number >= _BODY_FONT_SAMPLE_PAGES:
+                break
             for b in _extract_raw_blocks(page):
                 if not _is_noise(b, page.rect.height):
                     all_blocks.append(b)
