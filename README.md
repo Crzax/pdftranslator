@@ -34,6 +34,26 @@
 
 ---
 
+## 截图
+
+图书馆与导入：
+
+![图书馆](figures/library.png)
+
+左 PDF / 右逐段译文（核心体验），顶部三段式工具栏，右侧抽屉是 AI 助手与对照译文：
+
+![阅读器](figures/translate.png)
+
+划词后浮出三个动作：**高亮** / **批注** / **翻译**：
+
+![划词浮窗](figures/window.png)
+
+就文档提问，AI 流式返回 Markdown 回答与可点击的页码引用：
+
+![AI 助手](figures/assistant.png)
+
+---
+
 ## 快速开始
 
 ### Docker（推荐）
@@ -140,7 +160,7 @@ Host 头（防 DNS rebinding）。
     │   │   ├── models.py       # ORM 模型
     │   │   ├── schemas.py      # 请求响应模型
     │   │   └── main.py         # 应用工厂
-    │   └── tests/              # 180 个测试
+    │   └── tests/              # 218 个测试
     └── frontend/               # React + TypeScript + Vite
         └── src/
             ├── api/            # 类型化 API 客户端
@@ -161,10 +181,10 @@ Host 头（防 DNS rebinding）。
 ## 测试
 
 ```bash
-# 后端：213 个测试
-cd src/backend && pytest -q && ruff check app tests
+# 后端：218 个测试
+cd src/backend && pytest -q && ruff check app tests && ruff format --check app tests
 
-# 前端：124 个测试
+# 前端：166 个测试
 cd src/frontend && npm test && npm run typecheck && npm run lint
 ```
 

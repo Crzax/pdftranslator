@@ -161,6 +161,16 @@ docker compose down              # 加 -v 连数据卷一起删
 5. **可拖动分栏的面板不能同时 flex 增长**。要用 `flex: 0 0 auto` + 显式宽/高，
    否则 flex 会覆盖拖出来的比例。
 
+6. **`selection.anchorNode` 几乎总是 Text 节点**。真实拖拽选区时 `anchorNode`
+   是 Text（不是 Element），而 Text 没有 `.closest`，直接调用会抛 TypeError，
+   提交函数静默死掉、划词弹窗永不出现。先 `instanceof Element` 检查再上溯
+   `parentElement` 后再 `closest`。
+
+7. **空选区不要清空气泡 state**。在气泡里点任何按钮（如「批注」），浏览器
+   会折叠原生选区触发 `selectionchange`，若把空选区当成"用户取消"就清空
+   state，气泡会被卸载、批注输入框根本来不及出现。空选区一律忽略——
+   关闭气泡只由 PDF 内的 `pointerdown` 和气泡自己的外部点击负责。
+
 ## 数据库变更
 
 目前没有引入迁移工具：表由 `Base.metadata.create_all` 在启动时创建。

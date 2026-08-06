@@ -455,6 +455,25 @@ curl -F "file=@paper.pdf" http://localhost:8080/api/documents
 
 未配置 AI 时：普通调用返回 `502`，`cached_only` 调用返回 `200` 空摘要。
 
+### `POST .../summary/stream`
+
+生成摘要并 **SSE 流式返回**（`text/event-stream`），模型每个 token 到达即推 `delta` 事件，前端逐字渲染。`GET /summary` 的非流式版本仍然可用——按需选用。
+
+| 查询参数 | 说明 |
+| --- | --- |
+| `force` | `true` 时跳过缓存重新生成并覆盖 |
+
+事件类型：
+
+| 事件 | 含义 |
+| --- | --- |
+| `cached` | 已有缓存，立即返回（`summary` 字段是完整文本），不调用模型 |
+| `delta` | 一段模型输出，前端累加显示 |
+| `done` | 生成结束，`content` 字段是完整摘要；已持久化到缓存 |
+| `error` | 上游失败，`message` 字段是可展示的提示 |
+
+`cached` 与 `delta` 互斥：命中缓存只发 `cached`（一条事件后结束），否则连续发 `delta` 直到 `done`。
+
 ### `POST .../ask`
 
 提问，**SSE 流式响应**（`text/event-stream`）。

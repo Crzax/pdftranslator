@@ -238,6 +238,18 @@ canvas 按 `devicePixelRatio` 渲染，高分屏不模糊。组件卸载时取�
 
 提问要带 body，而 `EventSource` 只支持 GET，所以用 `fetch` + 手动解析。两个坑都有测试守着：帧可能跨网络分片到达（半帧需缓冲重组），一个分片也可能含多帧；坏帧跳过而不中断整段回答。
 
+### 管理员身份以 `.env` 为唯一来源
+
+`.env` 里的 `ADMIN_USERNAME` 是系统里"唯一可以成为管理员"的身份。启动时 `enforce_env_admin()` 会把**任何** role=admin、username ≠ env 账号的行降级为 user。这样历史残留的"环境变量换过"或"管理员面板误授权"都会被纠正回来，`.env` 是管理员的 single source of truth。
+
+### 懒解析并发
+
+`parse_document` 把首页写库并标 `ready`，剩余页丢给 `_parse_remaining_pages` 在后台并发跑（`asyncio.gather` + `Semaphore(3)`）。每个 `parse_pdf_pages` 调用各自 `fitz.open` 拿到独立 document handle，PyMuPDF 的 native 状态不跨线程共享，因此并发安全。结果按页序串行落库——并发只为了吃满 IO 与 CPU，不是要交错入库。
+
+### 内容寻址的文件不互相破坏
+
+PDF 文件以 SHA-256 命名，跨用户共享。两个用户导入同一份 PDF 在数据库里是两条 `documents` 记录、一个文件。删任一条记录时**只**在没有任何其他 `documents` 行引用 `stored_name` 时才 `unlink` 文件——由 `cleanup_unreferenced_files` 集中处理。`admin.delete_user` 删用户时同样走这条路径，避免一个用户删除自己弄坏另一个用户的同 PDF 副本。
+
 ## 可靠性约定
 
 - **错误要能看见**。解析失败写 `parse_error`，翻译失败写 `translate_error`，引擎不可用由 `availability()` 给出人话原因并显示在设置页。宁可显示「必应拒绝了访问令牌」，也不要让整篇文档静默半译。
