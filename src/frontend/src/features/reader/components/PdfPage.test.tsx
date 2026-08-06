@@ -13,11 +13,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Block } from '@/api/types'
 import { PdfPage } from './PdfPage'
-import type { PDFDocumentProxy } from './pdfjs'
+import type { PDFDocumentProxy } from '../lib/pdfjs'
 
 const renderSpy = vi.fn()
 
-vi.mock('./pdfjs', () => ({
+vi.mock('../lib/pdfjs', () => ({
   pdfjs: {
     // Stands in for pdf.js's TextLayer, which needs a real layout engine.
     TextLayer: class {

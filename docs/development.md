@@ -71,7 +71,9 @@ docker compose down              # 加 -v 连数据卷一起删
 
 | 想改什么 | 去哪 |
 | --- | --- |
-| 登录、会话签名 | `backend/app/auth.py`、`backend/app/api/auth.py`、`frontend/src/features/auth/` |
+| 登录、会话签名 | `backend/app/auth/session.py`、`backend/app/api/auth.py`、`frontend/src/features/auth/` |
+| 邮箱验证码、人机验证 | `backend/app/auth/codes.py`、`backend/app/auth/captcha.py` |
+| 发邮件 | `backend/app/services/emailing.py` |
 | 段落切分、栏序、分类不准 | `backend/app/pdf/parser.py` |
 | 加一个翻译引擎 | `backend/app/translation/`，见 [translation-engines.md](translation-engines.md) |
 | 翻译任务编排、进度、续跑 | `backend/app/services/translator.py` |
@@ -81,19 +83,21 @@ docker compose down              # 加 -v 连数据卷一起删
 | 检索排序 | `backend/app/services/retrieval.py` |
 | 接口形状、状态码 | `backend/app/api/`、`backend/app/schemas.py` |
 | 数据库表结构 | `backend/app/models.py` |
-| PDF 渲染、覆盖层、`--scale-factor` | `frontend/src/features/reader/PdfPage.tsx` |
-| 划词取词时机 | `frontend/src/features/reader/useTextSelection.ts` |
-| 可拖动分栏 | `frontend/src/features/reader/useSplitter.ts` |
+| 阅读器编排（数据流） | `frontend/src/features/reader/ReaderPage.tsx` |
+| PDF 渲染、覆盖层、`--scale-factor` | `frontend/src/features/reader/components/PdfPage.tsx` |
+| 顶部工具栏（三段式布局） | `frontend/src/features/reader/components/ReaderToolbar.tsx` |
+| 三栏主体（左右独立可调） | `frontend/src/features/reader/components/ReaderLayout.tsx` |
+| 右侧译文样式与占位 | `frontend/src/features/reader/components/TranslationPane.tsx` |
+| 划词弹窗 | `frontend/src/features/reader/components/SelectionPopover.tsx` |
+| 高亮/批注管理卡片 | `frontend/src/features/reader/components/AnnotationPopover.tsx` |
+| 书签/目录面板 | `frontend/src/features/reader/components/OutlinePanel.tsx` |
+| 引擎/页码/缩放控件 | `frontend/src/features/reader/components/ReaderControls.tsx` |
+| 划词取词时机 | `frontend/src/features/reader/hooks/useTextSelection.ts` |
+| 可拖动分栏 | `frontend/src/features/reader/hooks/useSplitter.ts` |
+| 阅读位置保存与恢复 | `frontend/src/features/reader/hooks/useReadingPosition.ts` |
+| 段落对位、坐标、选区逻辑 | `frontend/src/features/reader/lib/alignment.ts` |
+| pdf.js 封装 | `frontend/src/features/reader/lib/pdfjs.ts` |
 | Markdown 渲染 | `frontend/src/features/assistant/Markdown.tsx` |
-| 段落对位、坐标、选区逻辑 | `frontend/src/features/reader/alignment.ts` |
-| 同步高亮状态 | `frontend/src/features/reader/ReaderPage.tsx` |
-| 顶部工具栏（三段式布局） | `frontend/src/features/reader/ReaderToolbar.tsx` |
-| 三栏主体（左右独立可调） | `frontend/src/features/reader/ReaderLayout.tsx` |
-| 阅读位置保存与恢复 | `frontend/src/features/reader/useReadingPosition.ts` |
-| 引擎/页码/缩放控件 | `frontend/src/features/reader/ReaderControls.tsx` |
-| 右侧译文样式与占位 | `frontend/src/features/reader/TranslationPane.tsx` |
-| 划词弹窗 | `frontend/src/features/reader/SelectionPopover.tsx` |
-| 高亮/批注管理卡片 | `frontend/src/features/reader/AnnotationPopover.tsx` |
 | 助手面板与流式渲染 | `frontend/src/features/assistant/AssistantPanel.tsx` |
 | 接口调用、SSE 解析 | `frontend/src/api/client.ts` |
 | 配色、布局、主题 | `frontend/src/styles/app.css` |

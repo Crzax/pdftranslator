@@ -17,7 +17,7 @@
 
 import { useRef, type ReactNode } from 'react'
 
-import { useSplitter } from './useSplitter'
+import { useSplitter } from '../hooks/useSplitter'
 
 interface ReaderLayoutProps {
   /** PDF pane — what gets scrolled and where text is selected. */

@@ -23,9 +23,9 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { Block } from '@/api/types'
-import { blockAtPoint, toOverlay } from './alignment'
-import type { PDFDocumentProxy } from './pdfjs'
-import { pdfjs } from './pdfjs'
+import { blockAtPoint, toOverlay } from '../lib/alignment'
+import type { PDFDocumentProxy } from '../lib/pdfjs'
+import { pdfjs } from '../lib/pdfjs'
 
 /** Slim shape the page overlay needs. Keeps the render loop off the API client. */
 export interface AnnotationRect {

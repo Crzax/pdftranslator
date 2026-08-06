@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { Block } from '@/api/types'
-import { isTranslatable } from './alignment'
+import { isTranslatable } from '../lib/alignment'
 
 interface TranslationPaneProps {
   blocks: Block[]

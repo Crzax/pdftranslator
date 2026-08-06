@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import * as api from '@/api/client'
 import type { ChatMessage, Citation } from '@/api/types'
-import { useSplitter } from '@/features/reader/useSplitter'
+import { useSplitter } from '@/features/reader/hooks/useSplitter'
 import { Markdown } from './Markdown'
 
 interface AssistantPanelProps {

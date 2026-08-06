@@ -13,8 +13,8 @@ import { useEffect, useRef, useState } from 'react'
 
 import * as api from '@/api/client'
 import type { Lookup, TranslateTextResult } from '@/api/types'
-import { isWordSelection } from './alignment'
-import type { TextSelection } from './useTextSelection'
+import { isWordSelection } from '../lib/alignment'
+import type { TextSelection } from '../hooks/useTextSelection'
 
 interface SelectionPopoverProps {
   selection: TextSelection

@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SelectionPopover } from './SelectionPopover'
-import type { TextSelection } from './useTextSelection'
+import type { TextSelection } from '../hooks/useTextSelection'
 
 const selection: TextSelection = {
   text: 'attention mechanism',

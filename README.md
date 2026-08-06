@@ -29,8 +29,11 @@
 文档、单词本与会话数据同样按账号隔离，互不可见。
 
 **邮箱验证**：配置 SMTP 后，注册需填邮箱并输入邮件验证码（10 分钟有效），
-支持通过邮箱找回密码；未配置 SMTP 时注册仅需用户名+密码。一个邮箱只能绑定一个账号，
-注册页另有人机验证（简单算术题）以防无限制脚本注册。
+支持通过邮箱找回密码；未配置 SMTP 时注册仅需用户名+密码。一个邮箱只能绑定一个账号。
+
+**人机验证**：注册、发送验证码邮件与找回密码都要求先解一道算术题（a + b）。
+答案在**后端校验**（只存 hash、单次使用、5 分钟过期），脚本直接调 API 也无法伪造，
+从而防住批量注册和无限制向任意邮箱发送验证码邮件。
 
 ---
 
@@ -154,7 +157,8 @@ Host 头（防 DNS rebinding）。
     ├── backend/                # FastAPI
     │   ├── app/
     │   │   ├── api/            # 路由层：documents / translate / vocabulary / assistant
-    │   │   ├── services/       # 业务层：library / translator / vocabulary / assistant / retrieval
+    │   │   ├── auth/           # 认证域：session / codes / captcha
+    │   │   ├── services/       # 业务层：library / translator / vocabulary / assistant / retrieval / emailing
     │   │   ├── translation/    # 翻译引擎：base / free / ai / registry
     │   │   ├── pdf/            # PDF 段落解析
     │   │   ├── models.py       # ORM 模型
@@ -165,9 +169,13 @@ Host 头（防 DNS rebinding）。
         └── src/
             ├── api/            # 类型化 API 客户端
             ├── features/
-            │   ├── auth/       # 登录页
+            │   ├── auth/       # 登录/注册/找回密码
             │   ├── library/    # 图书馆
-            │   ├── reader/     # 阅读器：PDF 渲染、段落对齐、划词、分栏
+            │   ├── reader/     # 阅读器
+            │   │   ├── components/  # PDF/工具栏/分栏/划词气泡/书签等 UI
+            │   │   ├── hooks/       # useReadingPosition / useSplitter / useTextSelection
+            │   │   ├── lib/         # alignment（坐标对位）/ pdfjs 封装
+            │   │   └── ReaderPage.tsx  # 编排器：数据流
             │   ├── vocabulary/ # 单词本
             │   ├── assistant/  # AI 助手与 Markdown 渲染
             │   └── settings/   # 设置

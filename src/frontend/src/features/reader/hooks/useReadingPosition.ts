@@ -18,7 +18,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { PDFDocumentProxy } from './pdfjs'
+import type { PDFDocumentProxy } from '../lib/pdfjs'
 
 interface ReadingPositionOptions {
   documentId: number

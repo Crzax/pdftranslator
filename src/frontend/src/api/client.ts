@@ -101,17 +101,35 @@ export const register = (
   password: string,
   email?: string,
   code?: string,
+  challengeId?: number,
+  answer?: string,
 ) =>
   request<AuthStatus>('/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ username, password, email: email ?? '', code: code ?? '' }),
+    body: JSON.stringify({
+      username,
+      password,
+      email: email ?? '',
+      code: code ?? '',
+      challenge_id: challengeId ?? null,
+      answer: answer ?? '',
+    }),
   })
 
-export const requestEmailCode = (email: string) =>
-  request<void>('/auth/request-code', { method: 'POST', body: JSON.stringify({ email }) })
+/** Fetch an arithmetic human-check; answer it before calling the gated mails. */
+export const fetchCaptcha = () => request<{ challenge_id: number; expression: string }>('/auth/captcha')
 
-export const requestPasswordReset = (email: string) =>
-  request<void>('/auth/forgot', { method: 'POST', body: JSON.stringify({ email }) })
+export const requestEmailCode = (email: string, challengeId: number, answer: string) =>
+  request<void>('/auth/request-code', {
+    method: 'POST',
+    body: JSON.stringify({ email, challenge_id: challengeId, answer }),
+  })
+
+export const requestPasswordReset = (email: string, challengeId: number, answer: string) =>
+  request<void>('/auth/forgot', {
+    method: 'POST',
+    body: JSON.stringify({ email, challenge_id: challengeId, answer }),
+  })
 
 export const resetPassword = (token: string, password: string) =>
   request<AuthStatus>('/auth/reset', {

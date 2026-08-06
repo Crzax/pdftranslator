@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { OutlinePanel } from './OutlinePanel'
-import type { PDFDocumentProxy } from './pdfjs'
+import type { PDFDocumentProxy } from '../lib/pdfjs'
 
 function fakePdf(
   outline: unknown[] | null,

@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from 'react'
 
-import type { PDFDocumentProxy } from './pdfjs'
+import type { PDFDocumentProxy } from '../lib/pdfjs'
 
 interface OutlineItem {
   title: string
