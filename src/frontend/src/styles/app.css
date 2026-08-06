@@ -644,6 +644,13 @@ blockquote {
 
 .assistant__message { max-width: 92%; }
 .assistant__message--user { align-self: flex-end; }
+.assistant__message-role {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+  font-weight: 500;
+}
+.assistant__message--user .assistant__message-role { text-align: right; }
 .assistant__message-body {
   padding: 10px 12px;
   border-radius: 10px;
@@ -711,6 +718,23 @@ blockquote {
 }
 
 .md-hr { margin: 12px 0; border: none; border-top: 1px solid var(--border); }
+
+/* Tables: borders, padding, and horizontal scroll for wide tables (which
+   AI answers sometimes produce for comparisons). */
+.md-table {
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12px;
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.md-table th, .md-table td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+.md-table th { background: var(--surface-2); font-weight: 600; }
 
 /* --- vocabulary ----------------------------------------------------------- */
 
@@ -841,6 +865,7 @@ blockquote {
 }
 .outline-panel__link:hover:not(:disabled) { background: var(--surface-2); }
 .outline-panel__link:disabled { color: var(--text-muted); cursor: default; }
+.outline-panel__number { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
 .outline-panel__title { flex: 1; font-size: 13px; }
 .outline-panel__title--bold { flex: 1; font-size: 13px; font-weight: 600; }
 .outline-panel__page { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }

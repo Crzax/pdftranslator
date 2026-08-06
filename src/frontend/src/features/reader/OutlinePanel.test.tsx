@@ -97,4 +97,24 @@ describe('OutlinePanel', () => {
     button.click()
     expect(onJump).toHaveBeenCalledWith(5)
   })
+
+  it('numbers nested entries as a tree path (1, 1.1, 1.2)', async () => {
+    const tree = [
+      raw({ title: '第一章', items: [raw({ title: '概述' }), raw({ title: '方法' })] }),
+      raw({ title: '第二章' }),
+    ]
+    render(<OutlinePanel pdf={fakePdf(tree)} onJump={vi.fn()} />)
+    await screen.findByText('第一章')
+
+    // Top-level entries get "1" / "2"; children of the first get "1.1" / "1.2".
+    const numbers = [...document.querySelectorAll('.outline-panel__number')].map((e) => e.textContent)
+    expect(numbers).toEqual(['1', '1.1', '1.2', '2'])
+  })
+
+  it('does not double-number a title that already carries a number', async () => {
+    render(<OutlinePanel pdf={fakePdf([raw({ title: '1. Introduction' })])} onJump={vi.fn()} />)
+    await screen.findByText('1. Introduction')
+    // No generated number prefix appears alongside the existing "1.".
+    expect(document.querySelector('.outline-panel__number')).toBeNull()
+  })
 })

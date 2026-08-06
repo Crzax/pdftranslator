@@ -120,12 +120,37 @@ async function toItem(
   }
 }
 
-function flatten(items: OutlineItem[], depth: number, out: (OutlineItem & { depth: number })[]) {
-  for (const item of items) {
-    out.push({ ...item, depth })
-    flatten(item.items, depth + 1, out)
-  }
+/** An outline entry with its tree path, e.g. `[1, 2]` → "1.2". */
+type FlattenedItem = OutlineItem & {
+  depth: number
+  /** Numbering path of this entry within the outline tree. */
+  path: number[]
+}
+
+function flatten(
+  items: OutlineItem[],
+  depth: number,
+  path: number[],
+  out: FlattenedItem[],
+): FlattenedItem[] {
+  items.forEach((item, index) => {
+    const childPath = [...path, index + 1]
+    out.push({ ...item, depth, path: childPath })
+    flatten(item.items, depth + 1, childPath, out)
+  })
   return out
+}
+
+/** `[1, 2]` → "1.2" — the breadcrumb shown in front of the title. */
+function formatNumber(path: number[]): string {
+  return path.join('.')
+}
+
+/** True when the title already carries a number, e.g. "1. Introduction" or
+ *  "Chapter 3 — Title", so we don't double-prefix it. */
+const HAS_LEADING_NUMBER = /^\s*(?:\d+(?:\.\d+)*[.)]?\s+|(?:第\s*\d+\s*[章节部分篇]\s*))/
+function hasOwnNumber(title: string): boolean {
+  return HAS_LEADING_NUMBER.test(title)
 }
 
 export function OutlinePanel({ pdf, onJump }: Props) {
@@ -159,33 +184,39 @@ export function OutlinePanel({ pdf, onJump }: Props) {
   if (!loaded) {
     return <p className="outline-panel__empty">正在加载书签…</p>
   }
-  const flat = flatten(items, 0, [])
+  const flat = flatten(items, 0, [], [])
   if (flat.length === 0) {
     return <p className="outline-panel__empty">该 PDF 没有书签</p>
   }
   return (
     <ul className="outline-panel">
-      {flat.map((item, index) => (
-        <li
-          key={index}
-          className="outline-panel__item"
-          style={{ paddingLeft: 8 + item.depth * 14 }}
-        >
-          <button
-            type="button"
-            disabled={item.page == null}
-            onClick={() => item.page != null && onJump(item.page)}
-            className="outline-panel__link"
+      {flat.map((item, index) => {
+        // Only prefix a number when the title lacks one of its own, so
+        // "1. Introduction" or "Chapter 3" do not show "1.1. Introduction".
+        const numberPrefix = hasOwnNumber(item.title) ? null : formatNumber(item.path)
+        return (
+          <li
+            key={index}
+            className="outline-panel__item"
+            style={{ paddingLeft: 8 + item.depth * 14 }}
           >
-            <span className={item.bold ? 'outline-panel__title--bold' : 'outline-panel__title'}>
-              {item.title}
-            </span>
-            {item.page != null && (
-              <span className="outline-panel__page">p.{item.page}</span>
-            )}
-          </button>
-        </li>
-      ))}
+            <button
+              type="button"
+              disabled={item.page == null}
+              onClick={() => item.page != null && onJump(item.page)}
+              className="outline-panel__link"
+            >
+              {numberPrefix && <span className="outline-panel__number">{numberPrefix}</span>}
+              <span className={item.bold ? 'outline-panel__title--bold' : 'outline-panel__title'}>
+                {item.title}
+              </span>
+              {item.page != null && (
+                <span className="outline-panel__page">p.{item.page}</span>
+              )}
+            </button>
+          </li>
+        )
+      })}
     </ul>
   )
 }

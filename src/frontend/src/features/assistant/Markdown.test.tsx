@@ -170,4 +170,37 @@ describe('Markdown lists as models actually emit them', () => {
     expect(items[0]!.querySelector('strong')).toHaveTextContent('研究问题')
     expect(items[2]!.querySelectorAll('ul > li')).toHaveLength(2)
   })
+
+  it('renders a GFM table with the right header and body cells', () => {
+    const root = renderMarkdown(
+      [
+        '| 指标 | DeepSeek-V4-Pro vs V3.2 | DeepSeek-V4-Flash vs V3.2 |',
+        '| --- | --- | :---: |',
+        '| FLOPs | 27% | 10% |',
+        '| KV 缓存 | 10% | 7% |',
+      ].join('\n'),
+    )
+    const table = root.querySelector('table.md-table')
+    expect(table).not.toBeNull()
+    const headers = table?.querySelectorAll('thead th')
+    expect(headers).toHaveLength(3)
+    expect(headers?.[0]).toHaveTextContent('指标')
+    expect(headers?.[1]).toHaveTextContent('DeepSeek-V4-Pro vs V3.2')
+    const rows = table?.querySelectorAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    const firstRow = rows?.[0]
+    const lastRow = rows?.[1]
+    expect(firstRow?.querySelector('td:nth-child(2)')).toHaveTextContent('27%')
+    expect(lastRow?.querySelector('td:nth-child(3)')).toHaveTextContent('7%')
+    // Center-alignment from the divider row's :---: makes the cell center.
+    const centerHeader = headers?.[2]
+    expect(centerHeader?.getAttribute('style')).toContain('center')
+  })
+
+  it('does not treat a single |containing| line as a table', () => {
+    // No divider row underneath, so this should render as a plain paragraph.
+    const root = renderMarkdown('a | b | c')
+    expect(root.querySelector('table.md-table')).toBeNull()
+    expect(root.querySelector('p.md-p')).toHaveTextContent('a | b | c')
+  })
 })

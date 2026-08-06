@@ -35,6 +35,10 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
   const [history, setHistory] = useState<ChatMessage[]>([])
   const [question, setQuestion] = useState('')
   const [streaming, setStreaming] = useState<StreamingAnswer | null>(null)
+  // The question that was just sent. It is shown immediately (instead of
+  // waiting for the whole answer), so the user sees what they asked while the
+  // reply streams in. Cleared once `done` reloads the authoritative history.
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController>()
   const logRef = useRef<HTMLDivElement>(null)
@@ -58,10 +62,27 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
     return () => abortRef.current?.abort()
   }, [documentId])
 
-  // Keep the newest message in view as the answer streams in.
+  // Keep the newest message in view as the answer streams in. For a fresh
+  // user message we anchor it near the top so the question is never pushed
+  // out of view by the assistant's long answer streaming in below.
+  const lastUserMessageRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' })
-  }, [history, streaming])
+    const log = logRef.current
+    if (!log) return
+    if (history.length > 0 && !streaming) {
+      // Initial load / history refresh: snap to the bottom.
+      log.scrollTo({ top: log.scrollHeight, behavior: 'auto' })
+      return
+    }
+    if (lastUserMessageRef.current) {
+      // A fresh user message is in the DOM: scroll it into view just below
+      // the summary. The streaming answer will push the log taller; the
+      // user message stays put because the new height grows downward.
+      lastUserMessageRef.current.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    } else {
+      log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' })
+    }
+  }, [history.length, streaming])
 
   const loadSummary = useCallback(
     async (force = false) => {
@@ -103,6 +124,9 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
 
     setQuestion('')
     setError(null)
+    // Show the question right away; the answer streams in beneath it. Without
+    // this the user's own words would only appear once `done` reloaded history.
+    setPendingQuestion(trimmed)
     setStreaming({ content: '', citations: [] })
     abortRef.current = new AbortController()
 
@@ -123,12 +147,14 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
               break
             case 'done':
               setStreaming(null)
+              setPendingQuestion(null)
               // Reload from the server so ids and timestamps are authoritative.
               void api.getChatHistory(documentId).then(setHistory)
               break
             case 'error':
               setError(event.message)
               setStreaming(null)
+              setPendingQuestion(null)
               break
           }
         },
@@ -139,6 +165,7 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
         setError(cause instanceof Error ? cause.message : '提问失败')
       }
       setStreaming(null)
+      setPendingQuestion(null)
     }
   }
 
@@ -193,15 +220,26 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
           </div>
         )}
 
-        {history.map((message) => (
+        {history.map((message, index) => (
           <Message
             key={message.id}
             role={message.role}
             content={message.content}
             citations={message.citations}
             onJumpToBlock={onJumpToBlock}
+            ref={message.role === 'user' && index === history.length - 1 ? lastUserMessageRef : undefined}
           />
         ))}
+
+        {pendingQuestion && (
+          <Message
+            role="user"
+            content={pendingQuestion}
+            citations={[]}
+            onJumpToBlock={onJumpToBlock}
+            ref={lastUserMessageRef}
+          />
+        )}
 
         {streaming && (
           <Message
@@ -263,14 +301,19 @@ function Message({
   content,
   citations,
   onJumpToBlock,
+  ref,
 }: {
   role: 'user' | 'assistant'
   content: string
   citations: Citation[]
   onJumpToBlock: (blockId: number, page: number) => void
+  ref?: React.Ref<HTMLDivElement>
 }) {
   return (
-    <div className={`assistant__message assistant__message--${role}`}>
+    <div ref={ref} className={`assistant__message assistant__message--${role}`}>
+      <div className="assistant__message-role">
+        {role === 'user' ? '我' : 'AI'}
+      </div>
       {role === 'assistant' ? (
         <Markdown className="assistant__message-body assistant__message-body--md">{content}</Markdown>
       ) : (

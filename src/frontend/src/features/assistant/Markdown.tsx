@@ -26,7 +26,10 @@ const ORDERED = /^\s*(\d{1,3})[.)]\s+(.*)$/
 const QUOTE = /^\s*>\s?(.*)$/
 const RULE = /^\s*(?:---+|\*\*\*+|___+)\s*$/
 const FENCE = /^\s*```(\w*)\s*$/
-const TABLE_DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
+// A GFM table row: pipe-separated cells, leading/trailing pipe optional.
+const TABLE_ROW = /^\s*\|.*\|\s*$|^\s*[^\s|].*\|.*[^\s|]\s*$/
+// The separator line under the header, with at least one --- segment.
+const TABLE_DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$|^\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\s*$/
 
 /** Leading-whitespace width, with a tab counted as two columns. */
 const indentOf = (line: string): number => (/^(\s*)/.exec(line)?.[1] ?? '').replace(/\t/g, '  ').length
@@ -67,6 +70,55 @@ function renderBlocks(source: string): ReactNode[] {
       out.push(<hr key={key++} className="md-hr" />)
       index += 1
       continue
+    }
+
+    // Table: header row + divider + body rows. Need at least two lines
+    // (header + divider) to be sure; otherwise a single |containing| line
+    // should fall through to the paragraph branch.
+    if (TABLE_ROW.test(line) && index + 1 < lines.length) {
+      const divider = lines[index + 1] ?? ''
+      if (TABLE_DIVIDER.test(divider)) {
+        const headerCells = splitTableRow(line)
+        const columnCount = headerCells.length
+        const aligns = parseAlignment(divider)
+        const bodyRows: string[][] = []
+        index += 2
+        while (index < lines.length) {
+          const current = lines[index] ?? ''
+          if (!TABLE_ROW.test(current)) break
+          // Pad each body row to the header width so missing cells show as
+          // empty rather than dropping the row's last column.
+          bodyRows.push(padRow(splitTableRow(current), columnCount))
+          index += 1
+        }
+        out.push(
+          <table key={key++} className="md-table">
+            <thead>
+              <tr>
+                {headerCells.map((cell, i) => (
+                  <th key={i} style={aligns[i] ? { textAlign: aligns[i] } : undefined}>
+                    {renderInline(cell)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            {bodyRows.length > 0 && (
+              <tbody>
+                {bodyRows.map((row, i) => (
+                  <tr key={i}>
+                    {row.map((cell, j) => (
+                      <td key={j} style={aligns[j] ? { textAlign: aligns[j] } : undefined}>
+                        {renderInline(cell)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            )}
+          </table>,
+        )
+        continue
+      }
     }
 
     const heading = HEADING.exec(line)
@@ -237,4 +289,49 @@ function renderInline(text: string): ReactNode[] {
 
   if (cursor < text.length) out.push(text.slice(cursor))
   return out
+}
+
+// --- tables ------------------------------------------------------------------
+
+/** Split a `| a | b |` row into cells, trimming each cell and dropping
+ *  any leading/trailing pipe. Empty cells survive as `""`. */
+function splitTableRow(line: string): string[] {
+  let body = line.trim()
+  if (body.startsWith('|')) body = body.slice(1)
+  if (body.endsWith('|')) body = body.slice(0, -1)
+  // Split on `|` that is not inside backticks — code-containing cells are
+  // rare but appear in the wild (e.g. an AI quoting `a|b`).
+  const cells: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i]
+    if (ch === '`') depth = depth ? 0 : 1
+    else if (ch === '|' && !depth) {
+      cells.push(body.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  cells.push(body.slice(start).trim())
+  return cells
+}
+
+/** Per-column text-align from the divider: `:---` = left, `---:` = right,
+ *  `:---:` = center, `---` = default. Returns a sparse array. */
+function parseAlignment(divider: string): Array<'left' | 'right' | 'center' | undefined> {
+  return splitTableRow(divider).map((cell) => {
+    const trimmed = cell.trim()
+    const starts = trimmed.startsWith(':')
+    const ends = trimmed.endsWith(':')
+    if (starts && ends) return 'center'
+    if (ends) return 'right'
+    if (starts) return 'left'
+    return undefined
+  })
+}
+
+/** Pad a row with empty cells so its length matches the header. */
+function padRow(row: string[], width: number): string[] {
+  if (row.length >= width) return row
+  return [...row, ...Array(width - row.length).fill('')]
 }
