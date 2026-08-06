@@ -116,11 +116,24 @@ def post_pdf(url: str, content: bytes, filename: str = "smoke.pdf", timeout: int
         return json.load(response)
 
 
+def solve_captcha(base: str) -> dict:
+    """Fetch an arithmetic human-check and solve it.
+
+    Registration is gated by a server-side human check; a real script must
+    present the correct answer, so this mirrors what the frontend does.
+    """
+    challenge = get(f"{base}/api/auth/captcha")
+    a, b = (int(part) for part in challenge["expression"].split("+"))
+    return {"challenge_id": challenge["challenge_id"], "answer": str(a + b)}
+
+
 def register(base: str) -> None:
     """Create a throwaway user so subsequent calls carry a valid session."""
+    payload = {"username": "smoke", "password": "smokepw123"}
+    payload.update(solve_captcha(base))
     request = urllib.request.Request(
         f"{base}/api/auth/register",
-        data=json.dumps({"username": "smoke", "password": "smokepw123"}).encode("utf-8"),
+        data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
     with _OPENER.open(request, timeout=TIMEOUT) as response:
