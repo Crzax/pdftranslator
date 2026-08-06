@@ -148,6 +148,21 @@ POST /api/documents/{id}/translate
 
 **为什么是 BM25 而不是向量检索**：单篇文档段落数量有限，内存里算完即弃，省掉一个 embedding 服务和一套索引存储。中文按单字与二元组切分（廉价的分词替代），并且把译文也一起入索引——所以中文提问可以命中英文原文段落。
 
+### AI 助手的流式
+
+问答与摘要都走 SSE 流式，避免"等整段生成完才显示"。
+
+- **问答** `POST .../assistant/ask`：先发 `citations`（来源），再逐块 `delta`，最后 `done`。前端增量渲染。
+- **摘要** `POST .../assistant/summary/stream`：`delta` 逐块流式；若已缓存立即发 `cached`（不调模型）；结束发 `done`。结果照常持久化到 `document_summaries`，二次打开直接命中缓存。
+
+两者都用 fetch + 手动 SSE 解析（POST body 排除 EventSource）。nginx 对 `/api/` 已关 gzip 与代理缓冲，避免压缩把流攒成一个块再发。
+
+### 全局 AI 与用户 AI 的关系
+
+每账号可以自配 AI 接口，也可以由管理员在后台配一份全局 AI 并授权给某些用户。**一旦用户勾选「使用全局 AI 配置」，所有 AI 字段（base_url / model / api_key / auth_scheme / extra_headers）整体取自全局，用户自身字段被忽略**——不是逐字段合并。
+
+之所以必须整体取：用户自身的 `ai_auth_scheme` 默认是 `"bearer"`（一个真值），若做逐字段合并，它会掩盖全局的 `"none"`，`is_configured()` 检查 api_key 时判定为空 → 全局 AI"看着没配置"。整体取用从根上消除了这类默认值掩盖全局的问题。
+
 ## 前端要点
 
 ### pdf.js 三层结构

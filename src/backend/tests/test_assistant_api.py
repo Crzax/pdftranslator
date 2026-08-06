@@ -164,6 +164,51 @@ async def test_cached_only_summary_works_without_ai_configured(
     assert response.json()["summary"] == ""
 
 
+@respx.mock
+async def test_summary_streams_deltas_and_caches(api: httpx.AsyncClient, pdf_bytes: bytes):
+    """The streaming summary yields each model chunk as a delta, then caches."""
+    await _configure_ai(api)
+    respx.post(AI_URL).mock(return_value=_sse_stream("研究问题：", "本文提出 Transformer。"))
+    document = await _ready_document(api, pdf_bytes)
+    url = f"/api/documents/{document['id']}/assistant/summary/stream"
+
+    events = await _collect_sse(api, url, {})
+    assert events[0]["type"] == "delta"
+    assert events[0]["text"] == "研究问题："
+    assert events[1]["type"] == "delta"
+    assert events[1]["text"] == "本文提出 Transformer。"
+    assert events[2]["type"] == "done"
+    assert events[2]["content"] == "研究问题：本文提出 Transformer。"
+    assert events[2]["model"] == "test-m"
+
+    # The streamed result is persisted, so a second call serves it from cache.
+    cached = await _collect_sse(api, url, {})
+    assert cached[0]["type"] == "cached"
+    assert cached[0]["summary"] == "研究问题：本文提出 Transformer。"
+    assert respx.calls.call_count == 1  # only one AI call across both requests
+
+    # force=true regenerates: streams deltas again instead of the cached copy.
+    respx.post(AI_URL).mock(return_value=_sse_stream("重写：", "这是新摘要。"))
+    regenerated = await _collect_sse(api, url + "?force=true", {})
+    assert regenerated[0]["type"] == "delta"
+    assert regenerated[0]["text"] == "重写："
+    assert regenerated[-1]["type"] == "done"
+    assert regenerated[-1]["content"] == "重写：这是新摘要。"
+    assert respx.calls.call_count == 2
+
+
+@respx.mock
+async def test_summary_stream_reports_upstream_error(api: httpx.AsyncClient, pdf_bytes: bytes):
+    await _configure_ai(api)
+    respx.post(AI_URL).mock(return_value=httpx.Response(429, json={"error": {"message": "busy"}}))
+    document = await _ready_document(api, pdf_bytes)
+    events = await _collect_sse(
+        api, f"/api/documents/{document['id']}/assistant/summary/stream", {}
+    )
+    assert events[0]["type"] == "error"
+    assert "busy" in events[0]["message"]
+
+
 # --- ask -------------------------------------------------------------------
 
 

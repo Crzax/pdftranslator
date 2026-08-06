@@ -337,6 +337,62 @@ export const getDocumentSummary = (
     })}`,
   )
 
+export type SummaryStreamEvent =
+  | { type: 'cached'; summary: string; model: string }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; content: string; model: string }
+  | { type: 'error'; message: string }
+
+/**
+ * Generate a document summary, streaming `delta` events as the text arrives.
+ *
+ * Same fetch + manual SSE parse as `askAssistant`: a POST body rules out
+ * EventSource. Reused so the summary renders incrementally instead of after the
+ * model finishes generating.
+ */
+export async function streamDocumentSummary(
+  id: number,
+  onEvent: (event: SummaryStreamEvent) => void,
+  options: { signal?: AbortSignal; force?: boolean } = {},
+): Promise<void> {
+  const response = await fetch(
+    `${BASE}/documents/${id}/assistant/summary/stream${options.force ? '?force=true' : ''}`,
+    {
+      method: 'POST',
+      signal: options.signal,
+    },
+  )
+  if (!response.ok) {
+    throw new ApiError(await errorMessage(response), response.status)
+  }
+  if (!response.body) {
+    throw new ApiError('浏览器不支持流式响应', 500)
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const frames = buffer.split('\n\n')
+    buffer = frames.pop() ?? ''
+    for (const frame of frames) {
+      const payload = frame
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trim())
+        .join('')
+      if (!payload || payload === '[DONE]') continue
+      try {
+        onEvent(JSON.parse(payload) as SummaryStreamEvent)
+      } catch {
+        // A malformed frame should not abort the summary.
+      }
+    }
+  }
+}
+
 export const getChatHistory = (id: number) =>
   request<ChatMessage[]>(`/documents/${id}/assistant/history`)
 

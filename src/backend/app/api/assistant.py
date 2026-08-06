@@ -50,6 +50,38 @@ async def get_summary(
     return SummaryOut(document_id=document_id, summary=summary, model=model, cached=cached)
 
 
+@router.post("/summary/stream")
+async def stream_summary(
+    document_id: int,
+    force: bool = False,
+    user: CurrentUser = None,
+    session: AsyncSession = Depends(get_session),
+):
+    """Stream a whole-document summary as server-sent events.
+
+    `delta` events carry the accumulating text; `cached` fires immediately when
+    a summary already exists (unless `force`); `done` ends the stream. The
+    result is cached, so re-opening the panel serves it without another model
+    call.
+    """
+    document = await _load(session, document_id, user)
+
+    async def event_stream():
+        try:
+            async for event in assistant.build_summary_stream(session, document, force):
+                yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+        except assistant.AssistantError as exc:
+            error = {"type": "error", "message": str(exc)}
+            yield f"data: {json.dumps(error, ensure_ascii=False)}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.post("/ask")
 async def ask(
     document_id: int,

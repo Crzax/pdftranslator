@@ -67,11 +67,29 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
     async (force = false) => {
       setSummaryLoading(true)
       setError(null)
+      // Stream the summary so it fills in as the model talks. The endpoint
+      // serves an existing cache instantly via a `cached` event, so this one
+      // call covers both "regenerate" and "generate the first time".
+      if (force) setSummary('')
+      abortRef.current = new AbortController()
       try {
-        const result = await api.getDocumentSummary(documentId, { force })
-        setSummary(result.summary)
+        await api.streamDocumentSummary(
+          documentId,
+          (event) => {
+            if (event.type === 'delta') {
+              setSummary((current) => current + event.text)
+            } else if (event.type === 'cached') {
+              setSummary(event.summary)
+            } else if (event.type === 'error') {
+              setError(event.message)
+            }
+          },
+          { signal: abortRef.current.signal, force },
+        )
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : '摘要生成失败')
+        if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
+          setError(cause instanceof Error ? cause.message : '摘要生成失败')
+        }
       } finally {
         setSummaryLoading(false)
       }

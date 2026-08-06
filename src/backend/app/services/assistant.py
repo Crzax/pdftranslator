@@ -149,6 +149,60 @@ async def build_summary(
     return summary, model, False
 
 
+async def build_summary_stream(
+    session: AsyncSession, document: Document, force: bool = False
+) -> AsyncIterator[dict[str, object]]:
+    """Stream a summary as SSE `delta` events.
+
+    `build_summary` persists the result once; this generator instead streams
+    the model's tokens as they arrive so the UI can render incrementally, then
+    persists the assembled summary at the end (same cache/context contract).
+
+    A cached summary is served instantly via a `cached` event; with `force`
+    the cache is skipped and the summary is regenerated (streamed) then
+    overwritten.
+    """
+    ai = get_ai_client()
+    if not ai.is_configured():
+        raise AssistantError("尚未配置 AI 接口，请在设置中填写 base_url 与 api_key")
+
+    cached = await session.get(DocumentSummary, document.id)
+    if cached is not None and not force:
+        yield {"type": "cached", "summary": cached.summary, "model": cached.model}
+        return
+
+    passages = await load_passages(session, document.id)
+    if not passages:
+        raise AssistantError("文档尚未解析出正文，无法生成摘要")
+
+    excerpt = _source_excerpt(passages)
+    messages = [
+        {"role": "system", "content": _SUMMARY_PROMPT},
+        {"role": "user", "content": f"文献标题：{document.title}\n\n{excerpt}"},
+    ]
+
+    chunks: list[str] = []
+    try:
+        async for delta in ai.stream(messages, temperature=0.3, max_tokens=2000):
+            chunks.append(delta)
+            yield {"type": "delta", "text": delta}
+    except TranslationError as exc:
+        raise AssistantError(str(exc)) from exc
+
+    summary = "".join(chunks).strip()
+    if not summary:
+        raise AssistantError("AI 返回了空摘要，请稍后重试")
+
+    model = get_user_config().ai_model
+    # Upsert: the row may pre-exist when force=true regenerated over a cache.
+    if cached is None:
+        session.add(DocumentSummary(document_id=document.id, summary=summary, model=model))
+    else:
+        cached.summary, cached.model = summary, model
+    await session.commit()
+    yield {"type": "done", "content": summary, "model": model}
+
+
 async def _summary_for_context(session: AsyncSession, document: Document) -> str:
     """Cached summary if present; never generates one just to answer a question."""
     cached = await session.get(DocumentSummary, document.id)
