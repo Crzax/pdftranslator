@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import auth
+from app.auth import session as auth
 from app.db import get_session
 from app.dependencies import CurrentUser
 from app.models import GlobalConfig, User

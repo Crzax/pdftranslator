@@ -144,6 +144,33 @@ async def app_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     user_config._current.set(None)
 
 
+async def fetch_challenge(client: httpx.AsyncClient) -> dict:
+    """Get a fresh human-check and the correct answer, for tests.
+
+    The API never returns the answer, but tests may read the expression and
+    solve it — exactly what a script must do to call the gated endpoints.
+    """
+    challenge = (await client.get("/api/auth/captcha")).json()
+    a, b = (int(part.strip()) for part in challenge["expression"].split("+"))
+    return {"challenge_id": challenge["challenge_id"], "answer": str(a + b)}
+
+
+async def register_with_captcha(
+    client: httpx.AsyncClient, username: str = "u1", password: str = "secret123"
+) -> httpx.Response:
+    """Register a user, solving the required arithmetic human-check."""
+    solution = await fetch_challenge(client)
+    return await client.post(
+        "/api/auth/register",
+        json={
+            "username": username,
+            "password": password,
+            "challenge_id": solution["challenge_id"],
+            "answer": solution["answer"],
+        },
+    )
+
+
 @pytest.fixture
 async def api(app_env) -> AsyncIterator[httpx.AsyncClient]:
     """An HTTP client wired to the app, logged in as a test user."""
@@ -153,8 +180,6 @@ async def api(app_env) -> AsyncIterator[httpx.AsyncClient]:
         transport = httpx.ASGITransport(app=manager.app)
         # A dotted host so httpx stores session cookies under the same origin.
         async with httpx.AsyncClient(transport=transport, base_url="http://test.local") as client:
-            response = await client.post(
-                "/api/auth/register", json={"username": "tester", "password": "secret123"}
-            )
+            response = await register_with_captcha(client, "tester")
             assert response.status_code == 201, response.text
             yield client

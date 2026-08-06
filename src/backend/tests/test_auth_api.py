@@ -5,10 +5,11 @@ from __future__ import annotations
 import httpx
 import pytest
 import respx
+from conftest import register_with_captcha
 
 
 async def _register(api: httpx.AsyncClient, username: str = "u1", password: str = "secret123"):
-    return await api.post("/api/auth/register", json={"username": username, "password": password})
+    return await register_with_captcha(api, username, password)
 
 
 # --- auth flow -------------------------------------------------------------
@@ -105,7 +106,7 @@ async def test_documents_are_isolated_between_users(api: httpx.AsyncClient, pdf_
 
     # Second user has an empty library.
     async with _fresh(api) as other:
-        await other.post("/api/auth/register", json={"username": "u2", "password": "secret123"})
+        await register_with_captcha(other, "u2")
         assert (await other.get("/api/documents")).json() == []
 
     assert len((await api.get("/api/documents")).json()) == 1
@@ -115,7 +116,7 @@ async def test_vocabulary_is_isolated_between_users(api: httpx.AsyncClient):
     await api.post("/api/vocabulary", json={"word": "attention"})
 
     async with _fresh(api) as other:
-        await other.post("/api/auth/register", json={"username": "u3", "password": "secret123"})
+        await register_with_captcha(other, "u3")
         assert (await other.get("/api/vocabulary")).json() == []
 
     assert len((await api.get("/api/vocabulary")).json()) == 1
@@ -126,7 +127,7 @@ async def test_settings_are_per_user(api: httpx.AsyncClient):
     assert (await api.get("/api/settings")).json()["ai_model"] == "user-a-model"
 
     async with _fresh(api) as other:
-        await other.post("/api/auth/register", json={"username": "u4", "password": "secret123"})
+        await register_with_captcha(other, "u4")
         # A regular user starts blank: they never inherit the shared AI defaults.
         assert (await other.get("/api/settings")).json()["ai_model"] == ""
 

@@ -31,31 +31,45 @@
 { "required": true, "authenticated": false, "is_admin": false }
 ```
 
+### `GET /api/auth/captcha`
+
+```json
+{ "challenge_id": 12, "expression": "3 + 7" }
+```
+
+取一道算术人机验证题。答案在**后端只存 hash**、单次使用、5 分钟过期；
+客户端把解出的答案连同 `challenge_id` 一起提交，服务端比对 hash。
+
+**发送验证码邮件、注册、找回密码都必须携带 `challenge_id` 与 `answer`**，
+否则返回 `400`。这样脚本无法直接调 API 绕过人机验证去批量注册或轰炸任意邮箱。
+
 ### `POST /api/auth/request-code`
 
 ```json
-{ "email": "alice@example.com" }
+{ "email": "alice@example.com", "challenge_id": 12, "answer": "10" }
 ```
 
-向邮箱发送一个注册验证码（SMTP 需已配置，否则返回 `503`）。验证码 10 分钟
-有效、单次使用。同一邮箱重复请求会使旧验证码失效。
+向邮箱发送一个注册验证码（SMTP 需已配置，否则返回 `503`）。**必须先通过
+`GET /api/auth/captcha` 获取并答对算术题**，否则返回 `400` 且不发邮件。
+验证码 10 分钟有效、单次使用。同一邮箱重复请求会使旧验证码失效。
 
 ### `POST /api/auth/register`
 
 ```json
-{ "username": "alice", "password": "你的密码", "email": "alice@example.com", "code": "123456" }
+{ "username": "alice", "password": "你的密码", "email": "alice@example.com", "code": "123456", "challenge_id": 12, "answer": "10" }
 ```
 
 创建账号并直接下发会话 Cookie，返回 `201`。用户名须为字母数字及 `_.-`，
 密码至少 6 位；用户名已占用返回 `409`。当注册被管理员关闭时返回 `403`；
 但用 `ADMIN_USERNAME`/`ADMIN_PASSWORD` 登录/注册不受此限制。
 
-当 **SMTP 已配置**时，`email` 与 `code` 必填，且需通过
+**`challenge_id` 与 `answer` 必填**（人机验证，防批量注册）。
+
+当 **SMTP 已配置**时，`email` 与 `code` 也必填，且需通过
 `POST /api/auth/request-code` 获取并校验，否则返回 `400`。SMTP 未配置时
-这两个字段可省略，回退到简单的用户名+密码注册。
+`email`/`code` 可省略，回退到简单的用户名+密码注册。
 
 一个邮箱只能绑定一个账号：`email` 已被占用时返回 `409`（保持找回密码的确定性）。
-前端注册另有人机验证（简单算术题）以防无限制脚本注册。
 
 ### `POST /api/auth/login`
 
@@ -82,11 +96,12 @@
 ### `POST /api/auth/forgot`
 
 ```json
-{ "email": "alice@example.com" }
+{ "email": "alice@example.com", "challenge_id": 12, "answer": "10" }
 ```
 
-向绑定该邮箱的账号发送一个重置链接（SMTP 需已配置）。无论邮箱是否存在都返回
-`204`（不泄露哪些地址有账号）。
+向绑定该邮箱的账号发送一个重置链接（SMTP 需已配置）。**必须先通过人机验证**
+（`challenge_id` + `answer`），否则返回 `400`——重置邮件否则也会成为向已绑定
+地址轰炸的向量。无论邮箱是否存在都返回 `204`（不泄露哪些地址有账号）。
 
 ### `POST /api/auth/reset`
 

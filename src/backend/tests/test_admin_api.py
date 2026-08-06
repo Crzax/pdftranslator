@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import httpx
 import pytest
+from conftest import register_with_captcha
 
 from app.config import get_settings
 
@@ -13,7 +14,7 @@ def _fresh(api: httpx.AsyncClient) -> httpx.AsyncClient:
 
 
 async def _register(api: httpx.AsyncClient, username: str = "u1", password: str = "secret123"):
-    return await api.post("/api/auth/register", json={"username": username, "password": password})
+    return await register_with_captcha(api, username, password)
 
 
 async def _admin_client(api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch):

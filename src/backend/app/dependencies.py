@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import auth
+from app.auth import session as auth
 from app.db import get_session
 from app.models import GlobalConfig, User
 from app.user_config import set_user_config

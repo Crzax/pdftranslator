@@ -10,7 +10,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app import auth, translation
+from app import translation
+from app.auth import session as auth
 from app.config import get_settings
 from app.db import enforce_env_admin, engine, init_db
 

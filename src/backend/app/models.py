@@ -121,6 +121,25 @@ class EmailCode(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class HumanChallenge(Base):
+    """A single-use arithmetic human-check.
+
+    The server issues a challenge ("a + b"), stores only the answer's hash, and
+    verifies it before sending a verification email or registering. Answering
+    needs a real human; scripts that call the API directly cannot read the hash,
+    so they cannot mint a valid challenge. Used to gate `/request-code` (the
+    endpoint that would otherwise let a script fire emails at arbitrary
+    addresses).
+    """
+
+    __tablename__ = "human_challenges"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    answer_hash: Mapped[str] = mapped_column(String(128))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class PasswordReset(Base):
     """Single-use token for resetting a forgotten password by email."""
 

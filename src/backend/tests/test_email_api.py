@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import httpx
 import pytest
+from conftest import fetch_challenge
 
 from app.config import get_settings
 
@@ -44,6 +45,21 @@ def _latest_reset_token() -> str:
     return match.group(0)
 
 
+async def _request_code(api: httpx.AsyncClient, email: str):
+    """Send a verification email, solving the arithmetic human-check first."""
+    solution = await fetch_challenge(api)
+    return await api.post(
+        "/api/auth/request-code",
+        json={"email": email, **solution},
+    )
+
+
+async def _forgot(api: httpx.AsyncClient, email: str):
+    """Request a password reset, solving the human-check first."""
+    solution = await fetch_challenge(api)
+    return await api.post("/api/auth/forgot", json={"email": email, **solution})
+
+
 async def test_register_requires_code_when_smtp_configured(
     api: httpx.AsyncClient, monkeypatch, smtp_env
 ):
@@ -53,9 +69,10 @@ async def test_register_requires_code_when_smtp_configured(
     from app.models import User
 
     monkeypatch.setattr("app.api.auth.emailing.send_mail", _fake_send)
-    resp = await api.post("/api/auth/request-code", json={"email": "new@example.com"})
+    resp = await _request_code(api, "new@example.com")
     assert resp.status_code == 204
 
+    solution = await fetch_challenge(api)
     resp = await api.post(
         "/api/auth/register",
         json={
@@ -63,6 +80,7 @@ async def test_register_requires_code_when_smtp_configured(
             "password": "secret123",
             "email": "new@example.com",
             "code": _latest_code(),
+            **solution,
         },
     )
     assert resp.status_code == 201
@@ -73,14 +91,40 @@ async def test_register_requires_code_when_smtp_configured(
         assert user.email_verified is True
 
 
-async def test_register_without_smtp_needs_no_email(api: httpx.AsyncClient, monkeypatch):
-    resp = await api.post("/api/auth/register", json={"username": "plain", "password": "secret123"})
+async def test_register_without_smtp_still_needs_human_check(api: httpx.AsyncClient, monkeypatch):
+    # No SMTP -> no email code required, but the human-check still gates
+    # account creation so a script cannot bulk-register.
+    solution = await fetch_challenge(api)
+    resp = await api.post(
+        "/api/auth/register",
+        json={"username": "plain", "password": "secret123", **solution},
+    )
     assert resp.status_code == 201
+
+
+async def test_register_rejects_missing_human_check(api: httpx.AsyncClient, monkeypatch):
+    # A script that skips the human-check entirely is refused.
+    resp = await api.post(
+        "/api/auth/register", json={"username": "script", "password": "secret123"}
+    )
+    assert resp.status_code == 400
+    assert "人机" in resp.json()["detail"]
+
+
+async def test_request_code_rejects_missing_human_check(
+    api: httpx.AsyncClient, monkeypatch, smtp_env
+):
+    monkeypatch.setattr("app.api.auth.emailing.send_mail", _fake_send)
+    # Without a solved challenge, no verification email is sent.
+    resp = await api.post("/api/auth/request-code", json={"email": "spam@example.com"})
+    assert resp.status_code == 400
+    assert _sent == []
 
 
 async def test_register_rejects_duplicate_email(api: httpx.AsyncClient, monkeypatch, smtp_env):
     monkeypatch.setattr("app.api.auth.emailing.send_mail", _fake_send)
-    await api.post("/api/auth/request-code", json={"email": "dup@example.com"})
+    await _request_code(api, "dup@example.com")
+    solution = await fetch_challenge(api)
     resp = await api.post(
         "/api/auth/register",
         json={
@@ -88,12 +132,14 @@ async def test_register_rejects_duplicate_email(api: httpx.AsyncClient, monkeypa
             "password": "secret123",
             "email": "dup@example.com",
             "code": _latest_code(),
+            **solution,
         },
     )
     assert resp.status_code == 201
 
     # A second account may not bind the same email.
-    await api.post("/api/auth/request-code", json={"email": "dup@example.com"})
+    await _request_code(api, "dup@example.com")
+    solution = await fetch_challenge(api)
     resp = await api.post(
         "/api/auth/register",
         json={
@@ -101,6 +147,7 @@ async def test_register_rejects_duplicate_email(api: httpx.AsyncClient, monkeypa
             "password": "secret123",
             "email": "dup@example.com",
             "code": _latest_code(),
+            **solution,
         },
     )
     assert resp.status_code == 409
@@ -109,7 +156,8 @@ async def test_register_rejects_duplicate_email(api: httpx.AsyncClient, monkeypa
 
 async def test_register_rejects_bad_code(api: httpx.AsyncClient, monkeypatch, smtp_env):
     monkeypatch.setattr("app.api.auth.emailing.send_mail", _fake_send)
-    await api.post("/api/auth/request-code", json={"email": "x@example.com"})
+    await _request_code(api, "x@example.com")
+    solution = await fetch_challenge(api)
     resp = await api.post(
         "/api/auth/register",
         json={
@@ -117,6 +165,7 @@ async def test_register_rejects_bad_code(api: httpx.AsyncClient, monkeypatch, sm
             "password": "secret123",
             "email": "x@example.com",
             "code": "000000",
+            **solution,
         },
     )
     assert resp.status_code == 400
@@ -125,10 +174,11 @@ async def test_register_rejects_bad_code(api: httpx.AsyncClient, monkeypatch, sm
 async def test_forgot_and_reset_roundtrip(api: httpx.AsyncClient, monkeypatch, smtp_env):
 
     monkeypatch.setattr("app.api.auth.emailing.send_mail", _fake_send)
-    resp = await api.post("/api/auth/request-code", json={"email": "f@example.com"})
+    resp = await _request_code(api, "f@example.com")
     assert resp.status_code == 204
     code = _latest_code()
 
+    solution = await fetch_challenge(api)
     resp = await api.post(
         "/api/auth/register",
         json={
@@ -136,11 +186,12 @@ async def test_forgot_and_reset_roundtrip(api: httpx.AsyncClient, monkeypatch, s
             "password": "secret123",
             "email": "f@example.com",
             "code": code,
+            **solution,
         },
     )
     assert resp.status_code == 201
 
-    resp = await api.post("/api/auth/forgot", json={"email": "f@example.com"})
+    resp = await _forgot(api, "f@example.com")
     assert resp.status_code == 204
     token = _latest_reset_token()
     assert token

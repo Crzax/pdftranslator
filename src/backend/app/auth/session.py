@@ -1,4 +1,4 @@
-"""Per-user authentication: register, login, and a signed session cookie.
+"""Signed session cookies, password hashing, and CSRF tokens.
 
 Sessions hold `user_id:issued_at:signature`, signed with HMAC-SHA256 over a
 secret persisted in `DATA_DIR/secret.key` (or `AUTH_SECRET`). Passwords are
@@ -15,17 +15,14 @@ import time
 from fastapi import Request
 
 COOKIE_NAME = "pdft_session"
-# Sessions last a week; long enough not to nag, short enough to bound a leak.
 SESSION_MAX_AGE = 7 * 24 * 3600
 
-# Paths reachable without a session: the auth flow itself, plus health checks.
 PUBLIC_PREFIXES = ("/api/auth/", "/api/health")
 
 _PBKDF2_ITERATIONS = 200_000
 
 
 def _secret() -> bytes:
-    """The signing key. Loaded lazily so tests can point DATA_DIR elsewhere."""
     from app.config import get_settings
     from app.db import get_secret
 
@@ -55,7 +52,6 @@ def issue_token(user_id: int) -> str:
 
 
 def verify_token(token: str | None) -> int | None:
-    """Return the user id for a valid session token, else None."""
     if not token:
         return None
     user_id, _, rest = token.partition(":")
@@ -83,8 +79,6 @@ def set_session_cookie(response, token: str) -> None:
         max_age=SESSION_MAX_AGE,
         httponly=True,
         samesite="lax",
-        # Secure only when the public URL is https; on plain-HTTP self-hosting a
-        # Secure cookie would silently never be stored.
         secure=get_settings().cookie_secure,
     )
 

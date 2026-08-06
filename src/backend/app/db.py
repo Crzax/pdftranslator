@@ -69,7 +69,7 @@ async def _migrate_legacy(conn) -> None:
     if "user_id" in await _columns(conn, "documents"):
         return  # already multi-user
 
-    from app import auth  # lazy to avoid a circular import at module load
+    from app.auth import session as auth  # lazy to avoid a circular import at module load
 
     # Mirrors the User model schema so create_all agrees on the column types.
     await conn.execute(

@@ -24,12 +24,10 @@ def _hash(value: str) -> str:
 
 
 def new_code() -> str:
-    """A 6-digit numeric code, easy to read aloud and type."""
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
 async def issue_code(session: AsyncSession, email: str, purpose: str) -> str:
-    """Store a fresh code for an email+purpose, invalidating any previous one."""
     await session.execute(delete(EmailCode).where(EmailCode.email == email))
     code = new_code()
     session.add(
@@ -76,7 +74,6 @@ async def issue_reset(session: AsyncSession, user_id: int) -> str:
 
 
 async def consume_reset(session: AsyncSession, token: str) -> int | None:
-    """Return the user_id for a valid, unused reset token, else None."""
     row = await session.scalar(
         select(PasswordReset).where(
             PasswordReset.token_hash == _hash(token),

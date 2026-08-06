@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import httpx
+from conftest import register_with_captcha
 
 
 async def _upload(api: httpx.AsyncClient, pdf_bytes: bytes) -> dict:
@@ -66,9 +67,7 @@ async def test_annotations_are_user_scoped(api: httpx.AsyncClient, pdf_bytes: by
     # endpoint returns 404 for them.
     other_client = _fresh(api)
     try:
-        await other_client.post(
-            "/api/auth/register", json={"username": "u2", "password": "secret123"}
-        )
+        await register_with_captcha(other_client, "u2")
         listed = await other_client.get(f"/api/documents/{document['id']}/annotations")
         assert listed.status_code == 404
         deleted = await other_client.delete(

@@ -7,11 +7,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import auth, authcodes, emailing
+from app.auth import captcha
+from app.auth import codes as authcodes
+from app.auth import session as auth
 from app.config import get_settings
 from app.db import get_session
 from app.dependencies import CurrentUser
 from app.models import GlobalConfig, User
+from app.services import emailing
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -25,14 +28,26 @@ class RegisterIn(CredentialsIn):
     # When SMTP is configured, registration requires a verified email.
     email: str = Field(default="", max_length=255)
     code: str = Field(default="", max_length=10)
+    # Human-check before creating an account (defense in depth; the email
+    # request-code is already gated, so this mostly guards direct registration
+    # when SMTP is off).
+    challenge_id: int | None = Field(default=None, ge=1)
+    answer: str = Field(default="", max_length=16)
 
 
 class EmailIn(BaseModel):
     email: str = Field(min_length=3, max_length=255)
+    # The arithmetic human-check: the challenge the client solved, and its
+    # answer. Required to actually send the email (see request-code).
+    challenge_id: int | None = Field(default=None, ge=1)
+    answer: str = Field(default="", max_length=16)
 
 
 class ResetRequestIn(EmailIn):
-    pass
+    # Password reset emails are gated too: `/forgot` would otherwise be a
+    # vector for flooding a known address.
+    challenge_id: int | None = Field(default=None, ge=1)
+    answer: str = Field(default="", max_length=16)
 
 
 class ResetConfirmIn(BaseModel):
@@ -59,6 +74,14 @@ async def _admin_credentials(session: AsyncSession) -> tuple[str, str] | None:
     settings = get_settings()
     username, password = settings.admin_username.strip(), settings.admin_password
     return (username, password) if username and password else None
+
+
+async def _require_challenge(session: AsyncSession, challenge_id: int | None, answer: str) -> None:
+    """Verify the arithmetic human-check, rejecting scripts that skip it."""
+    if challenge_id is None:
+        raise HTTPException(status_code=400, detail="缺少人机验证")
+    if not await captcha.verify_challenge(session, challenge_id, answer):
+        raise HTTPException(status_code=400, detail="人机验证失败，请重试")
 
 
 async def _promote_or_create_admin(session: AsyncSession, username: str, password: str) -> User:
@@ -88,11 +111,26 @@ async def status(request: Request, session: AsyncSession = Depends(get_session))
     return AuthStatusOut(required=True, authenticated=True, is_admin=user.role == "admin")
 
 
+@router.get("/captcha")
+async def get_captcha(session: AsyncSession = Depends(get_session)):
+    """Issue an arithmetic human-check for the client to solve.
+
+    Returns `{ challenge_id, expression }`; the answer is only ever compared
+    against a stored hash on the server, so a script cannot fabricate one.
+    """
+    return await captcha.issue_challenge(session)
+
+
 @router.post("/request-code", status_code=204)
 async def request_code(payload: EmailIn, session: AsyncSession = Depends(get_session)) -> None:
-    """Send a signup verification code to an email address (SMTP required)."""
+    """Send a signup verification code to an email address (SMTP required).
+
+    Gated by the arithmetic human-check: without a correct answer this endpoint
+    would be a free way for a script to fire emails at arbitrary addresses.
+    """
     if not emailing.smtp_configured():
         raise HTTPException(status_code=503, detail="邮件服务未配置")
+    await _require_challenge(session, payload.challenge_id, payload.answer)
     code = await authcodes.issue_code(session, payload.email.strip().lower(), "signup")
     await emailing.send_mail(
         payload.email.strip(),
@@ -118,6 +156,11 @@ async def register(
         raise HTTPException(status_code=403, detail="注册已关闭")
     if await _find_user(session, username):
         raise HTTPException(status_code=409, detail="用户名已被占用")
+
+    # The arithmetic human-check guards registration itself, not just the
+    # verification email: with SMTP off this is the only thing stopping a
+    # script from creating accounts in bulk.
+    await _require_challenge(session, payload.challenge_id, payload.answer)
 
     # When SMTP is on, self-signup requires a verified email.
     if emailing.smtp_configured():
@@ -196,6 +239,8 @@ async def forgot(payload: ResetRequestIn, session: AsyncSession = Depends(get_se
     """Email a password-reset link to the account bound to this address."""
     if not emailing.smtp_configured():
         raise HTTPException(status_code=503, detail="邮件服务未配置")
+    # Gated like request-code: reset mails would otherwise be a spam vector.
+    await _require_challenge(session, payload.challenge_id, payload.answer)
     email = payload.email.strip().lower()
     user = await session.scalar(select(User).where(User.email == email))
     if user is None:

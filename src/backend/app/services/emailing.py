@@ -20,7 +20,6 @@ class MailError(Exception):
 
 
 def _tls_context(settings) -> ssl.SSLContext:
-    """Permissive context; QQ and many providers use a private CA."""
     context = ssl.create_default_context()
     if not settings.smtp_tls_reject_unauth:
         context.check_hostname = False
@@ -37,8 +36,6 @@ def _send_sync(settings, to: str, subject: str, text: str) -> None:
     message["To"] = to
     message.set_content(text)
 
-    # QQ and most providers require STARTTLS on port 587; `smtp_secure` selects
-    # implicit TLS on 465 instead.
     context = _tls_context(settings)
     if settings.smtp_secure:
         smtp = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=15, context=context)

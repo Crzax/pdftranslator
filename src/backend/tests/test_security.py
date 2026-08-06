@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import httpx
 import pytest
+from conftest import fetch_challenge, register_with_captcha
 
 from app.config import get_settings
 
@@ -28,9 +29,7 @@ def _fresh(api: httpx.AsyncClient, host: str | None = None) -> httpx.AsyncClient
 
 
 async def _register(api: httpx.AsyncClient, username: str = "u1"):
-    return await api.post(
-        "/api/auth/register", json={"username": username, "password": "secret123"}
-    )
+    return await register_with_captcha(api, username)
 
 
 async def test_cookie_is_secure_when_public_url_is_https(api: httpx.AsyncClient, monkeypatch):
@@ -74,9 +73,11 @@ async def test_reset_email_uses_public_url(api: httpx.AsyncClient, monkeypatch, 
 
     async with _fresh(api, "reader.example.com") as client:
         # Request a signup code; the fake sender captures it.
-        await client.post("/api/auth/request-code", json={"email": "u@example.com"})
+        solution = await fetch_challenge(client)
+        await client.post("/api/auth/request-code", json={"email": "u@example.com", **solution})
         code = _sent[-1].split("是：")[1].split("\n")[0].strip()
 
+        solution = await fetch_challenge(client)
         resp = await client.post(
             "/api/auth/register",
             json={
@@ -84,10 +85,12 @@ async def test_reset_email_uses_public_url(api: httpx.AsyncClient, monkeypatch, 
                 "password": "secret123",
                 "email": "u@example.com",
                 "code": code,
+                **solution,
             },
         )
         assert resp.status_code == 201
 
         # Forgot sends a reset link that carries the public origin.
-        await client.post("/api/auth/forgot", json={"email": "u@example.com"})
+        solution = await fetch_challenge(client)
+        await client.post("/api/auth/forgot", json={"email": "u@example.com", **solution})
         assert "https://reader.example.com/reset?token=" in _sent[-1]
