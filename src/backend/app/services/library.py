@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 from pathlib import Path
 
 from sqlalchemy import delete, func, select
@@ -224,7 +225,10 @@ async def _parse_remaining_pages(
     remaining = list(range(2, page_count + 1))
     BATCH = 20
     batches = [remaining[offset : offset + BATCH] for offset in range(0, len(remaining), BATCH)]
-    semaphore = asyncio.Semaphore(3)
+    # PyMuPDF parsing is CPU-bound; parallel batches up to the core count so a
+    # large PDF finishes its background sweep faster. (The default executor caps
+    # threads anyway, so this just lets more batches run in flight.)
+    semaphore = asyncio.Semaphore(max(2, os.cpu_count() or 2))
 
     async def parse_batch(batch: list[int]) -> tuple[list[int], list | None]:
         async with semaphore:
