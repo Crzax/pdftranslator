@@ -88,6 +88,30 @@ async def test_change_password_requires_old_password(api: httpx.AsyncClient):
     assert old_login.status_code == 401
 
 
+async def test_change_password_twice_uses_the_latest_password(api: httpx.AsyncClient):
+    """After A->B, the next change must verify against B, not the stale A."""
+    await _register(api)
+
+    first = await api.post(
+        "/api/auth/change-password",
+        json={"old_password": "secret123", "new_password": "second123"},
+    )
+    assert first.status_code == 204
+
+    # The current password is now "second123"; A must no longer work.
+    stale = await api.post(
+        "/api/auth/change-password",
+        json={"old_password": "secret123", "new_password": "third123"},
+    )
+    assert stale.status_code == 401
+
+    current = await api.post(
+        "/api/auth/change-password",
+        json={"old_password": "second123", "new_password": "third123"},
+    )
+    assert current.status_code == 204
+
+
 async def test_health_stays_public(api: httpx.AsyncClient):
     async with _fresh(api) as fresh:
         assert (await fresh.get("/api/health")).status_code == 200

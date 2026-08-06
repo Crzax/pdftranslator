@@ -85,7 +85,12 @@ async def _require_challenge(session: AsyncSession, challenge_id: int | None, an
 
 
 async def _promote_or_create_admin(session: AsyncSession, username: str, password: str) -> User:
-    """Logging in with the env admin password promotes the account (or creates it)."""
+    """Bootstrap an admin account from env credentials.
+
+    The password from env is only used to create a brand-new account. An
+    existing admin's password is left alone so `change-password` keeps working —
+    otherwise the env value would silently overwrite whatever the user set.
+    """
     user = await _find_user(session, username)
     if user is None:
         user = User(username=username, password_hash=auth.hash_password(password), role="admin")
@@ -93,7 +98,6 @@ async def _promote_or_create_admin(session: AsyncSession, username: str, passwor
     else:
         user.role = "admin"
         user.is_active = True
-        user.password_hash = auth.hash_password(password)
     await session.commit()
     await session.refresh(user)
     return user
@@ -144,12 +148,17 @@ async def register(
     payload: RegisterIn, response: Response, session: AsyncSession = Depends(get_session)
 ) -> AuthStatusOut:
     username = payload.username.strip()
-    # Admin bootstrapping: allow the admin account even when registration is closed.
+    # Admin bootstrapping: create the env-configured admin even when registration
+    # is closed — but only while that account does not already exist. Once it
+    # exists it is a normal user, so its password stays whatever change-password
+    # set (the env value would otherwise silently overwrite it).
     admin = await _admin_credentials(session)
     if admin and username == admin[0]:
-        user = await _promote_or_create_admin(session, username, admin[1])
-        _session(user, response)
-        return AuthStatusOut(required=True, authenticated=True, is_admin=True)
+        existing = await _find_user(session, username)
+        if existing is None:
+            user = await _promote_or_create_admin(session, username, admin[1])
+            _session(user, response)
+            return AuthStatusOut(required=True, authenticated=True, is_admin=True)
 
     global_config = await session.get(GlobalConfig, 1)
     if global_config is not None and not global_config.registration_open:
@@ -194,19 +203,27 @@ async def login(
     payload: CredentialsIn, response: Response, session: AsyncSession = Depends(get_session)
 ) -> AuthStatusOut:
     username = payload.username.strip()
+    user = await _find_user(session, username)
+    if user is None:
+        # Bootstrap: create the admin account from env on the very first login.
+        admin = await _admin_credentials(session)
+        if admin and username == admin[0]:
+            user = await _promote_or_create_admin(session, username, admin[1])
+            _session(user, response)
+            return AuthStatusOut(required=True, authenticated=True, is_admin=True)
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+
+    # The password is always verified against the database — for the admin too,
+    # otherwise any password (or none) would log in and a password the user set
+    # via change-password would never take effect.
+    if not user.is_active or not auth.check_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+
+    # Matching the env bootstrap credentials promotes the account to admin on
+    # login, without touching its password.
     admin = await _admin_credentials(session)
     if admin and username == admin[0]:
         user = await _promote_or_create_admin(session, username, admin[1])
-        _session(user, response)
-        return AuthStatusOut(required=True, authenticated=True, is_admin=True)
-
-    user = await _find_user(session, username)
-    if (
-        user is None
-        or not user.is_active
-        or not auth.check_password(payload.password, user.password_hash)
-    ):
-        raise HTTPException(status_code=401, detail="用户名或密码错误")
     _session(user, response)
     return AuthStatusOut(required=True, authenticated=True, is_admin=user.role == "admin")
 
