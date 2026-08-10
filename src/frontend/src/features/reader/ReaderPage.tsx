@@ -251,12 +251,18 @@ export function ReaderPage() {
     },
   })
 
+  // `position` is a fresh object every render; the PdfPage render effect keys on
+  // `onJumpToPage`, so depending on the object would rebuild every page's text
+  // layer (and wipe the browser's text selection) on any re-render. Depend on
+  // the stable callbacks instead.
+  const { notifyScroll, setVisiblePage } = position
+
   /** Track which page sits in the middle of the viewport — that is what gets saved. */
   const handlePaneScroll = useCallback(() => {
     const pane = pdfPaneRef.current
     if (!pane) return
 
-    position.notifyScroll()
+    notifyScroll()
     const bounds = pane.getBoundingClientRect()
     const middle = bounds.top + bounds.height / 2
     let closest: { page: number; distance: number } | null = null
@@ -269,9 +275,9 @@ export function ReaderPage() {
       if (!closest || distance < closest.distance) closest = { page, distance }
     }
     if (closest) {
-      position.setVisiblePage(closest.page)
+      setVisiblePage(closest.page)
     }
-  }, [position])
+  }, [notifyScroll, setVisiblePage])
 
   /** Scroll the requested page to the top of the PDF pane. */
   const jumpToPage = useCallback(
@@ -282,12 +288,14 @@ export function ReaderPage() {
       )
       if (element) {
         element.scrollIntoView({ block: 'start' })
-        position.notifyScroll()
-        position.setVisiblePage(target)
+        notifyScroll()
+        setVisiblePage(target)
       }
     },
-    [pdf, position],
+    [pdf, notifyScroll, setVisiblePage],
   )
+
+  const clearActiveBlock = useCallback(() => setActiveBlockId(null), [])
 
   const handleAnnotationSaved = useCallback((annotation: api.Annotation) => {
     setAnnotations((current) => [...current, annotation])
@@ -395,7 +403,7 @@ export function ReaderPage() {
         hoveredBlockId={hoveredBlockId}
         onHoverBlock={setHoveredBlockId}
         onSelectBlock={setActiveBlockId}
-        onClearSelection={() => setActiveBlockId(null)}
+        onClearSelection={clearActiveBlock}
         onJumpToPage={jumpToPage}
         onAnnotationClick={(annotation, anchor) =>
           setAnnotationCard({ id: annotation.id, anchor })

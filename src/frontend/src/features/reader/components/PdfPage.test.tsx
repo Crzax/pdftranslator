@@ -201,6 +201,27 @@ describe('PdfPage layer order', () => {
     expect(box.tagName).toBe('DIV') // not a <button>
     expect(box.hasAttribute('onclick')).toBe(false)
   })
+
+  it('does not rebuild the text layer on an unrelated re-render', async () => {
+    // Rebuilding the text layer wipes the browser's live selection (the spans
+    // the range is anchored to are replaced), so an active-block change must
+    // not re-trigger pdf.js's TextLayer render.
+    const pdf = fakePdf()
+    const { container, rerender } = render(
+      <PdfPage pdf={pdf} scale={1} {...props} activeBlockId={null} />,
+    )
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled())
+    renderSpy.mockClear()
+
+    rerender(<PdfPage pdf={pdf} scale={1} {...props} activeBlockId={1} />)
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="block-box-1"]')).toHaveAttribute(
+        'data-state',
+        'active',
+      ),
+    )
+    expect(renderSpy).not.toHaveBeenCalled()
+  })
 })
 
 describe('PdfPage lazy rendering', () => {

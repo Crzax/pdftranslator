@@ -270,7 +270,10 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
           placeholder="针对这篇文档提问，Enter 发送，Shift+Enter 换行"
           rows={2}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
+            // `isComposing` is true while the IME is confirming a candidate:
+            // that Enter should commit the字, not send the message.
+            const composing = (event.nativeEvent as KeyboardEvent).isComposing
+            if (event.key === 'Enter' && !event.shiftKey && !composing) {
               event.preventDefault()
               void ask(question)
             }

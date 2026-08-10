@@ -182,6 +182,14 @@ docker compose down              # 加 -v 连数据卷一起删
    state，气泡会被卸载、批注输入框根本来不及出现。空选区一律忽略——
    关闭气泡只由 PDF 内的 `pointerdown` 和气泡自己的外部点击负责。
 
+8. **重渲染会重建 pdf.js 文本层，原生选区随之消失**。`PdfPage` 的渲染 effect
+   依赖 `[near, pdf, pageNumber, scale, onJumpToPage]`，一旦 `onJumpToPage`
+   引用每次渲染都变（比如依赖了 `useReadingPosition` 每次新建的 `position`
+   对象），任何 ReaderPage 重渲染都会 `textLayer.replaceChildren()` 重建整层，
+   浏览器把选区锚定在被替换的 span 上，于是**选中后高亮立刻消失、无法复制**。
+   静默且难查。→ 回调只依赖 `position` 里稳定的 `notifyScroll`/`setVisiblePage`，
+   别依赖整个 `position` 对象。文本层是否被重建有 `PdfPage.test.tsx` 守着。
+
 ## 数据库变更
 
 目前没有引入迁移工具：表由 `Base.metadata.create_all` 在启动时创建。
