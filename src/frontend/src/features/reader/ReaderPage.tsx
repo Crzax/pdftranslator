@@ -454,8 +454,8 @@ export function ReaderPage() {
         job={job}
         isTranslating={Boolean(isTranslating)}
         progress={progress}
-        onStartTranslation={() => void startTranslation(false)}
-        onForceRetranslate={() => void startTranslation(true)}
+        // A finished job has no gaps to fill, so "重新翻译" means redo it all.
+        onStartTranslation={() => void startTranslation(job?.status === 'done')}
         onCancelTranslation={() => void cancelTranslation()}
         outlineActive={outlineOpen}
         translationActive={rightMode === 'translation'}

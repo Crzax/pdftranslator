@@ -32,7 +32,6 @@ export interface ReaderToolbarProps {
   isTranslating: boolean
   progress: { done: number; total: number }
   onStartTranslation: () => void
-  onForceRetranslate: () => void
   onCancelTranslation: () => void
   /** Active state for each toggle button. */
   outlineActive: boolean
@@ -57,7 +56,6 @@ export function ReaderToolbar({
   isTranslating,
   progress,
   onStartTranslation,
-  onForceRetranslate,
   onCancelTranslation,
   outlineActive,
   translationActive,
@@ -107,16 +105,13 @@ export function ReaderToolbar({
           className="reader__primary"
           onClick={onStartTranslation}
           disabled={isTranslating}
+          title={
+            job?.status === 'done'
+              ? '忽略已存译文，全文重新翻译（修复错位译文）'
+              : '补齐未翻译的段落'
+          }
         >
           {translationLabel}
-        </button>
-        <button
-          type="button"
-          onClick={onForceRetranslate}
-          disabled={isTranslating}
-          title="忽略已存译文，全文重新翻译（修复错位译文）"
-        >
-          强制重建
         </button>
         <span className="reader__progress" data-testid="translate-progress">
           {progress.done}/{progress.total} 段
