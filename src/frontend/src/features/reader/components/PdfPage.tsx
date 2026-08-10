@@ -94,6 +94,7 @@ export function PdfPage({
 }: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textLayerRef = useRef<HTMLDivElement>(null)
+  const annotationLayerRef = useRef<HTMLDivElement>(null)
   const stackRef = useRef<HTMLDivElement>(null)
   // Scale-1 page size, measured once. The rendered size derives from it
   // synchronously (`base * scale`), so a zoom change resizes every page in the
@@ -122,37 +123,6 @@ export function PdfPage({
     ? { width: baseSize.width * scale, height: baseSize.height * scale }
     : { width: 0, height: 0 }
 
-  /** Internal link clicks in the PDF text layer (PDF "goto" links). */
-  useEffect(() => {
-    const layer = textLayerRef.current
-    if (!layer) return
-    function onClick(event: MouseEvent) {
-      const target = event.target as HTMLElement | null
-      const anchor = target?.closest('a') as HTMLAnchorElement | null
-      if (!anchor) return
-      // pdf.js's text layer renders internal links as <a href="#"> with a click
-      // handler that would otherwise trigger a page reload or open in a new tab.
-      event.preventDefault()
-      event.stopPropagation()
-      const page = Number(anchor.dataset.pageNumber ?? anchor.getAttribute('data-page-number'))
-      if (Number.isFinite(page) && page > 0) {
-        onJumpToPage(page)
-        return
-      }
-      // Named destination fallback: read the pdf.js #destination=... hash.
-      const href = anchor.getAttribute('href') ?? ''
-      const match = href.match(/page=(\d+)/)
-      if (match) {
-        const page = Number(match[1])
-        if (Number.isFinite(page) && page > 0) onJumpToPage(page)
-      }
-    }
-    layer.addEventListener('click', onClick)
-    return () => {
-      layer.removeEventListener('click', onClick)
-    }
-  }, [pdf, onJumpToPage, pageNumber])
-
   useEffect(() => {
     const stack = stackRef.current
     if (!stack) return
@@ -176,6 +146,7 @@ export function PdfPage({
   useEffect(() => {
     const canvas = canvasRef.current
     const textLayer = textLayerRef.current
+    const annotationLayer = annotationLayerRef.current
 
     if (!near) {
       // Freeing the backing store is the whole point: a zero-sized canvas costs
@@ -185,6 +156,7 @@ export function PdfPage({
         canvas.height = 0
       }
       textLayer?.replaceChildren()
+      annotationLayer?.replaceChildren()
       return
     }
 
@@ -234,6 +206,44 @@ export function PdfPage({
             viewport,
           }).render()
         }
+
+        // Link annotations (both internal "goto" jumps and external URLs) are
+        // rendered by pdf.js's AnnotationLayer, not the TextLayer. Without them
+        // every hyperlink in the PDF is silently missing. We keep only links so
+        // the layer stays a clickable overlay rather than a full annotation form.
+        //
+        // The bundled types trail the runtime API (the ctor takes div/page/viewport
+        // and render() takes { annotations, linkService }), so a narrow cast is
+        // needed here.
+        if (annotationLayer) {
+          annotationLayer.replaceChildren()
+          // pdf.js sizes the annotation layer with `calc(var(--scale-factor) * …px)`,
+          // so it needs the same variable as the text layer to lay out correctly.
+          annotationLayer.style.setProperty('--scale-factor', String(scale))
+          try {
+            if (typeof page.getAnnotations === 'function') {
+              const annotations = (await page.getAnnotations()).filter(
+                (a) => a.annotationType === LINK_ANNOTATION_TYPE,
+              )
+              if (cancelled) return
+              if (annotations.length > 0) {
+                const layer = new pdfjs.AnnotationLayer({
+                  div: annotationLayer,
+                  page,
+                  viewport,
+                } as never)
+                await layer.render({
+                  annotations,
+                  linkService: buildLinkService(pdf, onJumpToPage),
+                } as never)
+              }
+            }
+          } catch (cause) {
+            // Link rendering is an enhancement; a failure here must not break the
+            // already-drawn page or the selectable text layer.
+            console.warn('PDF 链接层渲染失败', cause)
+          }
+        }
         setError(null)
       } catch (cause) {
         // A cancelled render is expected during fast scrolling, not an error.
@@ -248,7 +258,7 @@ export function PdfPage({
       cancelled = true
       renderTask?.cancel()
     }
-  }, [near, pdf, pageNumber, scale])
+  }, [near, pdf, pageNumber, scale, onJumpToPage])
 
   /** Map a pointer position onto a paragraph, in normalised page coordinates. */
   const blockAt = (event: React.MouseEvent<HTMLDivElement>): Block | null => {
@@ -342,6 +352,10 @@ export function PdfPage({
           onMouseLeave={() => onHoverBlock(null)}
           onClick={handleClick}
         />
+        {/* Link annotations sit above the text layer so their anchors are
+            clickable; the layer itself is pointer-transparent except on the
+            anchors, so word selection and paragraph clicks below keep working. */}
+        <div ref={annotationLayerRef} className="pdf-page__annotations" />
       </div>
       <div className="pdf-page__label">第 {pageNumber} 页</div>
       {error && <p className="pdf-page__error">{error}</p>}
@@ -356,4 +370,66 @@ function isCancellation(cause: unknown): boolean {
     'name' in cause &&
     cause.name === 'RenderingCancelledException'
   )
+}
+
+// `AnnotationType.LINK`. pdf.js exposes it as a runtime enum; pinning the number
+// here keeps the link-only filter independent of that import.
+const LINK_ANNOTATION_TYPE = 2
+
+/**
+ * Minimal pdf.js linkService for the annotation layer.
+ *
+ * `AnnotationLayer.render` asks the linkService to wire up each anchor: external
+ * URLs get a real `href` that opens in a new tab, internal "goto" destinations
+ * resolve to a page number and are routed through the reader's own page jump.
+ * pdf.js's full `PDFLinkService` needs a `pdfViewer` to drive, so a small
+ * implementation that only cares about links is a better fit here.
+ */
+function buildLinkService(pdf: PDFDocumentProxy, onJumpToPage: (page: number) => void) {
+  return {
+    addLinkAttributes(link: HTMLAnchorElement, url: string, newWindow = false) {
+      link.href = url
+      link.title = url
+      // External links must leave the reader, never be swallowed by it.
+      link.target = newWindow ? '_blank' : '_blank'
+      link.rel = 'noopener noreferrer'
+    },
+    getDestinationHash(dest: unknown) {
+      return typeof dest === 'string' ? `#nameddest=${encodeURIComponent(dest)}` : '#'
+    },
+    getAnchorUrl(anchor: string) {
+      return anchor
+    },
+    async goToDestination(dest: unknown) {
+      const page = await resolveDestinationPage(pdf, dest)
+      if (page > 0) onJumpToPage(page)
+    },
+    // Actions we do not surface in the reader; a no-op keeps the layer happy.
+    executeNamedAction() {},
+    executeSetOCGState() {},
+    eventBus: undefined,
+  }
+}
+
+/** Resolve a pdf.js destination (named or explicit) to a 1-based page number. */
+async function resolveDestinationPage(
+  pdf: PDFDocumentProxy,
+  dest: unknown,
+): Promise<number> {
+  try {
+    let explicit = dest
+    if (typeof dest === 'string') {
+      explicit = await pdf.getDestination(dest)
+    }
+    if (!Array.isArray(explicit)) return 0
+    const ref = explicit[0]
+    if (ref && typeof ref === 'object') {
+      const index = await pdf.getPageIndex(ref)
+      return Number(index) + 1
+    }
+    if (Number.isInteger(ref)) return (ref as number) + 1
+    return 0
+  } catch {
+    return 0
+  }
 }

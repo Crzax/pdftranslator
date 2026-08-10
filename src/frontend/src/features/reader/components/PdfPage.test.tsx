@@ -15,7 +15,16 @@ import type { Block } from '@/api/types'
 import { PdfPage } from './PdfPage'
 import type { PDFDocumentProxy } from '../lib/pdfjs'
 
+interface AnnotationRenderParams {
+  annotations: { id: string; annotationType: number }[]
+  linkService: {
+    addLinkAttributes: (link: HTMLAnchorElement, url: string, newWindow?: boolean) => void
+    goToDestination: (dest: unknown) => Promise<void>
+  }
+}
+
 const renderSpy = vi.fn()
+const annotationRenderSpy = vi.fn<(div: HTMLElement, params: AnnotationRenderParams) => void>()
 
 vi.mock('../lib/pdfjs', () => ({
   pdfjs: {
@@ -27,11 +36,19 @@ vi.mock('../lib/pdfjs', () => ({
         return Promise.resolve()
       }
     },
+    // Stands in for the AnnotationLayer, which paints link anchors.
+    AnnotationLayer: class {
+      constructor(readonly options: { div: HTMLElement }) {}
+      render(params: AnnotationRenderParams) {
+        annotationRenderSpy(this.options.div, params)
+        return Promise.resolve()
+      }
+    },
   },
   loadDocument: vi.fn(),
 }))
 
-function fakePdf(): PDFDocumentProxy {
+function fakePdf(links: unknown[] = []): PDFDocumentProxy {
   return {
     numPages: 1,
     getPage: () =>
@@ -42,8 +59,33 @@ function fakePdf(): PDFDocumentProxy {
         }),
         render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }),
         getTextContent: () => Promise.resolve({ items: [] }),
+        getAnnotations: () => Promise.resolve(links),
       }),
+    getDestination: () => Promise.resolve(null),
+    getPageIndex: () => Promise.resolve(0),
   } as unknown as PDFDocumentProxy
+}
+
+// Two realistic link annotations: one external URL, one internal "goto" jump.
+function externalLink() {
+  return {
+    id: 'url-1',
+    annotationType: 2, // LINK
+    url: 'https://example.com/doc',
+    newWindow: false,
+    rect: [100, 100, 200, 120],
+    subtype: 'Link',
+  }
+}
+
+function internalLink() {
+  return {
+    id: 'dest-1',
+    annotationType: 2, // LINK
+    dest: [{ num: 2, gen: 0 }, 'FitH', null, 0],
+    rect: [100, 130, 200, 150],
+    subtype: 'Link',
+  }
 }
 
 function block(overrides: Partial<Block> = {}): Block {
@@ -75,6 +117,7 @@ const props = {
 
 beforeEach(() => {
   renderSpy.mockClear()
+  annotationRenderSpy.mockClear()
 })
 
 describe('PdfPage text layer alignment', () => {
@@ -310,5 +353,65 @@ describe('PdfPage annotation clicks', () => {
     clickAt(layer, 0.15, 0.15)
     expect(onAnnotationClick).not.toHaveBeenCalled()
     expect(onSelectBlock).toHaveBeenCalledWith(1)
+  })
+})
+
+describe('PdfPage hyperlinks', () => {
+  it('renders the annotation layer above the text layer', async () => {
+    const { container } = render(<PdfPage pdf={fakePdf([externalLink()])} scale={1} {...props} />)
+    await waitFor(() => expect(annotationRenderSpy).toHaveBeenCalled())
+
+    const stack = container.querySelector('.pdf-page__stack')!
+    const classes = [...stack.children].map((child) => child.className)
+    expect(classes.findIndex((c) => c.includes('text-layer'))).toBeLessThan(
+      classes.findIndex((c) => c.includes('annotations')),
+    )
+  })
+
+  it('renders only link annotations, skipping other annotation types', async () => {
+    const text = { ...externalLink(), annotationType: 1 } // TEXT, not a link
+    const link = externalLink()
+    render(<PdfPage pdf={fakePdf([text, link])} scale={1} {...props} />)
+    await waitFor(() => expect(annotationRenderSpy).toHaveBeenCalled())
+
+    const params = annotationRenderSpy.mock.calls[0]?.[1]
+    const annotations = params?.annotations ?? []
+    expect(annotations).toHaveLength(1)
+    expect(annotations[0]?.id).toBe(link.id)
+  })
+
+  it('does not render an annotation layer when the page has no links', async () => {
+    render(<PdfPage pdf={fakePdf([])} scale={1} {...props} />)
+    // Give the render effect a beat to (not) run the annotation layer.
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled())
+    expect(annotationRenderSpy).not.toHaveBeenCalled()
+  })
+
+  it('wires external URLs to open in a new tab', async () => {
+    const onJumpToPage = vi.fn()
+    render(
+      <PdfPage pdf={fakePdf([externalLink()])} scale={1} {...props} onJumpToPage={onJumpToPage} />,
+    )
+    await waitFor(() => expect(annotationRenderSpy).toHaveBeenCalled())
+
+    const params = annotationRenderSpy.mock.calls[0]?.[1]
+    const link = document.createElement('a')
+    params?.linkService.addLinkAttributes(link, 'https://example.com/x', false)
+    expect(link.href).toContain('example.com/x')
+    expect(link.target).toBe('_blank')
+    expect(link.rel).toContain('noopener')
+    expect(onJumpToPage).not.toHaveBeenCalled()
+  })
+
+  it('routes internal destinations to the reader page jump', async () => {
+    const onJumpToPage = vi.fn()
+    render(<PdfPage pdf={fakePdf([internalLink()])} scale={1} {...props} onJumpToPage={onJumpToPage} />)
+    await waitFor(() => expect(annotationRenderSpy).toHaveBeenCalled())
+
+    const params = annotationRenderSpy.mock.calls[0]?.[1]
+    // The annotationLayer calls goToDestination with the link's explicit dest,
+    // whose first element is the target page reference object.
+    await params?.linkService.goToDestination([{ num: 2, gen: 0 }, 'FitH', null, 0])
+    expect(onJumpToPage).toHaveBeenCalledWith(1) // getPageIndex(ref) + 1
   })
 })

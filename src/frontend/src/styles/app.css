@@ -349,7 +349,17 @@ blockquote {
 .reader__zoom { display: flex; align-items: center; gap: 4px; font-size: 12px; }
 .reader__zoom-value { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
 .reader__tabs { display: flex; gap: 4px; }
-.reader__banner { margin: 0; padding: 8px 16px; background: rgba(220, 38, 38, 0.08); font-size: 13px; }
+.reader__banner { margin: 0; padding: 8px 16px; font-size: 13px; }
+.reader__banner--error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: rgba(220, 38, 38, 0.08);
+  color: var(--danger);
+}
+.reader__banner--error span { flex: 1; min-width: 0; }
+.reader__banner--error button { padding: 2px 10px; font-size: 12px; white-space: nowrap; }
 .reader__banner--info {
   display: flex;
   align-items: center;
@@ -502,6 +512,39 @@ blockquote {
   cursor: default;
   user-select: none;
 }
+
+/* pdf.js annotation layer for hyperlinks. It sits above the text layer so link
+   anchors are clickable, but the whole layer is pointer-transparent except on
+   the anchors themselves — otherwise a full-page overlay would swallow word
+   selection and paragraph clicks.
+
+   These rules mirror pdfjs-dist/web/pdf_viewer.css. The app does not import
+   that stylesheet (it renders a custom text layer), so the annotation
+   positioning rules must be replicated here: without `position:absolute` on the
+   sections, pdf.js's inline percentage geometry has no effect and links are
+   neither placed nor clickable. */
+.pdf-page__annotations {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.pdf-page__annotations section {
+  position: absolute;
+  text-align: initial;
+  pointer-events: auto;
+  box-sizing: border-box;
+  transform-origin: 0 0;
+}
+.pdf-page__annotations .linkAnnotation > a {
+  position: absolute;
+  font-size: 1em;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+.pdf-page__annotations a:hover { cursor: pointer; }
 
 /* Highlight layer, painted between the canvas and the selectable text layer.
    Fully click-through: hover and clicks are resolved from the text layer's

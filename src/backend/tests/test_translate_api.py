@@ -348,6 +348,32 @@ async def test_selection_reports_the_requested_engine_error_when_all_fail(
 
 
 @respx.mock
+async def test_throttled_primary_is_skipped_on_the_next_request(api: httpx.AsyncClient):
+    """After a 429, the fallback must not keep hammering the same throttled IP.
+
+    The first request trips Google's cooldown; the second must go straight to a
+    backup instead of hitting Google again, so the shared egress IP is spared.
+    """
+    google_route = respx.get(GOOGLE_URL).mock(return_value=httpx.Response(429))
+    respx.get("https://www.bing.com/translator").mock(return_value=httpx.Response(500))
+    mymemory_route = respx.get(MYMEMORY_URL).mock(
+        side_effect=[_mymemory("第一次备用"), _mymemory("第二次备用")]
+    )
+
+    # First: Google throttles, so we fall back to MyMemory.
+    first = await api.post("/api/translate", json={"text": "attention"})
+    assert first.status_code == 200
+    assert first.json()["engine"] == "mymemory"
+
+    # Second: Google is still cooling down, so it must NOT be called again.
+    second = await api.post("/api/translate", json={"text": "another"})
+    assert second.status_code == 200
+    assert second.json()["engine"] == "mymemory"
+    assert google_route.call_count == 1  # only the original throttled attempt
+    assert mymemory_route.call_count == 2
+
+
+@respx.mock
 async def test_ai_engine_is_never_an_implicit_fallback(api: httpx.AsyncClient):
     """Falling back to a paid engine without being asked would spend money."""
     await api.put(

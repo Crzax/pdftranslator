@@ -165,15 +165,18 @@ POST /api/documents/{id}/translate
 
 ## 前端要点
 
-### pdf.js 三层结构
+### pdf.js 四层结构
 
 ```
-┌─ 文本层     (z-index 3)  pdf.js 的透明字形，最上层 → 原生选中永远优先
+┌─ 链接注释层 (z-index 4)  pdf.js 超链接锚点，最上层 → 链接可点击
+├─ 文本层     (z-index 3)  pdf.js 的透明字形 → 原生选中永远优先
 ├─ 段落覆盖层 (z-index 2, pointer-events: none)  只负责画高亮，完全穿透
 └─ canvas     (z-index 1)  栅格化页面
 ```
 
 **层序是刻意的，且踩过坑**：最初覆盖层在文本层之上、每个段落框 `pointer-events: auto`，结果抢走指针事件，划词几乎选不动。现在覆盖层纯装饰（`<div>` 而非 `<button>`，避免受全局按钮样式影响），悬停与点击改由文本层的指针坐标经 `blockAtPoint` 反查段落。
+
+**PDF 超链接**由 pdf.js 的 `AnnotationLayer` 渲染（不是 `TextLayer`——它只产出纯字形 span）。链接层放在最上层，但整层默认 `pointer-events: none`、只有链接锚点可点，这样既支持点击跳转又不挡住划词与段落点击。项目**没有引入 `pdfjs-dist/web/pdf_viewer.css`**，所以注解层的定位规则（`section { position: absolute }`、`a { top/left/width/height: 100% }`）必须在 `app.css` 里补齐——漏了链接盒子就是静态布局，既错位也点不到。自定义 `linkService` 负责接线：外部 URL 新标签页打开，内部 goto 目标解析成页码走阅读器自己的翻页。
 
 **`--scale-factor` 必须设置。** pdf.js 用 `calc(var(--scale-factor) * …px)` 定位每个 span。这个变量缺失时 `calc()` 无效，所有 span 向原点坍缩——文字**仍可选中**，但隐形命中框与你看到的字形错开，于是划词选到的是页面别处的词。这个故障完全静默，因此有 `PdfPage.test.tsx` 专门守着，并覆盖缩放变化时的更新。文本层的 CSS 也需与 `pdfjs-dist/web/pdf_viewer.css` 保持一致（含 `.markedContent` 的零尺寸规则），否则同样错位。
 
@@ -184,6 +187,8 @@ canvas 按 `devicePixelRatio` 渲染，高分屏不模糊。组件卸载时取�
 `ReaderPage` 持有 `hoveredBlockId` 与 `activeBlockId` 两个状态，同时下发给左右两侧。任一侧触发 hover 或 click，两侧都据同一 id 变色——不需要跨组件通信，也不会出现两侧状态不一致。`active` 优先级高于 `hovered`。
 
 **未翻译的段落也保留占位行**，并在该行提供「翻译本段」按钮——段落已经切好，看一段不必为整篇付费。单段译文与全文任务共用 `BlockTranslation` 表，因此零散译过的段落会被后续全文任务跳过。少一行，右侧的视觉对位就整体错开了。
+
+**翻译报错可手动关闭**：顶部的红色错误横幅（`ReaderErrorBanner`）现在带「知道了」按钮。之前一旦翻译失败（如免费引擎 429），横幅会一直挂着没有关闭入口——单段翻译的 `error` 只在下次发起翻译前才清，全文任务的 `translate_error` 持久化到库里、只能靠重新翻译重置。现在横幅记录"已关闭的那条消息"，同一条不再显示，但**新的**错误（重新发起翻译后）会照常弹出。
 
 ### 划词取词的时机
 
@@ -253,9 +258,10 @@ PDF 文件以 SHA-256 命名，跨用户共享。两个用户导入同一份 PDF
 ## 可靠性约定
 
 - **错误要能看见**。解析失败写 `parse_error`，翻译失败写 `translate_error`，引擎不可用由 `availability()` 给出人话原因并显示在设置页。宁可显示「必应拒绝了访问令牌」，也不要让整篇文档静默半译。
-- **外部服务都会抽风**。免费引擎会限流，令牌会过期（被拒时清缓存并在下次请求重抓），AI 会超时。任何一个挂掉都不该拖垮其他功能：单词本与段落检索完全不依赖 AI，中文释义不依赖词典。
+- **外部服务都会抽风**。免费引擎会限流，令牌会过期（被拒时清缓存并在下次请求重抓），AI 会超时。任何一个挂掉都不该拖垮其他功能：单词本与段落检索完全不依赖 AI，中文释义不依赖词典。被限流的引擎会进 60 秒熔断冷却，不再用同一个出口 IP 持续轰炸。
 - **测试不碰真实网络**。后端用 `respx`、前端用 stub `fetch`，因此 CI 无需密钥、无需外网即可全绿。真实联通性靠人工与冒烟测试验证。
 - **静默失效的东西要用测试钉住**。这个项目里反复出现同一类 bug：代码看起来对、也不报错，但功能就是不生效。已知的几处及其教训：
   - `useEffect` 里读 `ref.current` 挂载事件监听 —— 面板要等加载完成才挂载，effect 运行时 ref 还是 `null`，监听**从未挂上**。缩放手势与阅读进度都栽在这里，改用 React 的 `onScroll`/`onWheel` 属性或监听更外层节点。
   - 组件内的状态若与全局对象同名（如 `document`），会遮蔽全局对象，`document.addEventListener` 实际调用到 ORM 对象上。写 `window.document`。
   - CSS 变量缺失导致 `calc()` 无效（见上文 `--scale-factor`）。
+  - pdf.js 注解层缺定位 CSS（见上文「PDF 超链接」）：`AnnotationLayer` 渲染的 `<section>` 依赖 `pdf_viewer.css` 里的 `position: absolute`，项目不引入那份样式表就**必须**在 `app.css` 里补齐，否则链接既错位也点不到，且毫无报错。

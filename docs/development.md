@@ -84,7 +84,8 @@ docker compose down              # 加 -v 连数据卷一起删
 | 接口形状、状态码 | `backend/app/api/`、`backend/app/schemas.py` |
 | 数据库表结构 | `backend/app/models.py` |
 | 阅读器编排（数据流） | `frontend/src/features/reader/ReaderPage.tsx` |
-| PDF 渲染、覆盖层、`--scale-factor` | `frontend/src/features/reader/components/PdfPage.tsx` |
+| PDF 渲染、覆盖层、`--scale-factor`、超链接 | `frontend/src/features/reader/components/PdfPage.tsx` |
+| 阅读器可关闭的错误横幅 | `frontend/src/features/reader/components/ReaderErrorBanner.tsx` |
 | 顶部工具栏（三段式布局） | `frontend/src/features/reader/components/ReaderToolbar.tsx` |
 | 三栏主体（左右独立可调） | `frontend/src/features/reader/components/ReaderLayout.tsx` |
 | 右侧译文样式与占位 | `frontend/src/features/reader/components/TranslationPane.tsx` |
@@ -126,7 +127,7 @@ docker compose down              # 加 -v 连数据卷一起删
 
 ## 测试要求
 
-**改动必须带测试。** 当前 201（后端）+ 124（前端）。
+**改动必须带测试。** 当前 229（后端）+ 176（前端）。
 
 关于该测什么：
 
@@ -157,6 +158,12 @@ docker compose down              # 加 -v 连数据卷一起删
    `calc(var(--scale-factor) * …px)` 定位每个 span；变量缺失时 `calc()` 无效，
    span 全部向原点坍缩。文字**仍然可选**，但命中框与字形错开，划词得到的是页面
    别处的词。`PdfPage.test.tsx` 专门守着这条，含缩放变化。
+
+3.5. **pdf.js 注解层缺定位 CSS**。`AnnotationLayer` 渲染的链接 `<section>` 依赖
+   `pdfjs-dist/web/pdf_viewer.css` 里的 `position: absolute` 定位。项目**不引入**
+   那份样式表（用自研文本层），所以必须在 `app.css` 里补齐 `section { position:
+   absolute }` 与 `a { top/left/width/height: 100% }`，否则链接盒子是静态布局——
+   既错位也点不到，且完全不报错。`--scale-factor` 也要在注解层上设置。
 
 4. **裸 `types` 块会替换 nginx 继承的 MIME 映射**，不是追加。只写
    `types { application/javascript mjs; }` 会让 CSS 与 HTML 退化成

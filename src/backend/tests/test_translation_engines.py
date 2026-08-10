@@ -6,6 +6,8 @@ the real services are marked `live` and deselected by default.
 
 from __future__ import annotations
 
+import time
+
 import httpx
 import pytest
 import respx
@@ -52,6 +54,98 @@ def test_cache_key_is_sensitive_to_every_field():
     assert base != cache_key("hi", "bing", "en", "zh-CN")
     assert base != cache_key("hi", "google", "en", "ja")
     assert base != cache_key("ho", "google", "en", "zh-CN")
+
+
+# --- throttle cooldown ------------------------------------------------------
+
+
+@respx.mock
+async def test_engine_trips_cooldown_on_rate_limit(client):
+    """A 429 must pause the engine instead of letting the next call retry it."""
+    respx.get(GOOGLE_URL).mock(
+        side_effect=[httpx.Response(429), httpx.Response(200, json=_google_payload("你好"))]
+    )
+    engine = GoogleFreeEngine(client)
+    with pytest.raises(TranslationError, match="429"):
+        await engine.translate_one("hello", "en", "zh-CN")
+
+    assert engine.in_cooldown
+    assert engine.cooldown_remaining() > 0
+    # A request while cooling down fails immediately without hitting the network.
+    with pytest.raises(TranslationError, match="过于频繁"):
+        await engine.translate_one("hello", "en", "zh-CN")
+    assert len(respx.calls) == 1  # only the original throttled request was sent
+
+
+@respx.mock
+async def test_engine_cooldown_clears_after_success(client):
+    """A successful call resets the breaker so a healthy engine is reused."""
+    respx.get(GOOGLE_URL).mock(
+        side_effect=[httpx.Response(429), httpx.Response(200, json=_google_payload("你好"))]
+    )
+    engine = GoogleFreeEngine(client)
+    with pytest.raises(TranslationError, match="429"):
+        await engine.translate_one("hello", "en", "zh-CN")
+    assert engine.in_cooldown
+    # Once the window elapses (simulated), a success clears the breaker.
+    engine._cooldown_until = time.monotonic() - 1
+    result = await engine.translate_one("hello", "en", "zh-CN")
+    assert result == "你好"
+    assert not engine.in_cooldown
+
+
+@respx.mock
+async def test_non_throttle_error_does_not_trip_cooldown(client):
+    """Unrelated errors (bad structure) must not pause the engine."""
+    respx.get(GOOGLE_URL).mock(return_value=httpx.Response(200, json={"unexpected": True}))
+    engine = GoogleFreeEngine(client)
+    with pytest.raises(TranslationError, match="响应结构"):
+        await engine.translate_one("hello", "en", "zh-CN")
+    assert not engine.in_cooldown
+
+
+async def test_availability_reports_cooldown(client):
+    engine = GoogleFreeEngine(client)
+    engine._cooldown_until = 1e18
+    engine._cooldown_reason = "429 Too Many Requests"
+    available, detail = await engine.availability()
+    assert available is False
+    assert "限流" in detail
+
+
+@respx.mock
+async def test_bing_availability_is_cached_across_calls(client):
+    """The probe hits Bing, so it must not run on every page load."""
+    page = respx.get("https://www.bing.com/translator").mock(
+        return_value=httpx.Response(200, text=_BING_PAGE)
+    )
+    respx.post(url__startswith="https://www.bing.com/ttranslatev3").mock(
+        return_value=httpx.Response(200, json=[{"translations": [{"text": "ok"}]}])
+    )
+    engine = BingFreeEngine(client)
+    available, detail = await engine.availability()
+    assert available is True and not detail
+    # A second call within the TTL reuses the cached result — no new probe.
+    available, detail = await engine.availability()
+    assert available is True
+    assert page.call_count == 1
+
+
+@respx.mock
+async def test_bing_availability_respects_translation_cooldown(client):
+    """A real translation that trips the cooldown makes the probe say 'no'."""
+    respx.get("https://www.bing.com/translator").mock(
+        return_value=httpx.Response(200, text=_BING_PAGE)
+    )
+    respx.post(url__startswith="https://www.bing.com/ttranslatev3").mock(
+        return_value=httpx.Response(429)
+    )
+    engine = BingFreeEngine(client)
+    with pytest.raises(TranslationError, match="429"):
+        await engine.translate_one("hello", "en", "zh-CN")
+    available, detail = await engine.availability()
+    assert available is False
+    assert "限流" in detail
 
 
 # --- Google ----------------------------------------------------------------

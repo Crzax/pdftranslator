@@ -70,18 +70,21 @@ def fallback_chain(primary: str | None = None) -> list[TranslationEngine]:
 
     A free engine can fail for reasons that have nothing to do with the request
     — rate limiting, a blocked egress IP, a scraped token going stale. Trying the
-    next one beats failing a whole document. The AI engine is never used as an
-    implicit fallback: it costs money, so switching to it stays an explicit choice.
+    next one beats failing a whole document. Engines currently in a throttle
+    cooldown are skipped: the shared egress IP must not be hammered by repeated
+    fallback requests, which is exactly what gets it blocked. The AI engine is
+    never used as an implicit fallback: it costs money, so switching to it stays
+    an explicit choice.
     """
     chosen = get_engine(primary)
-    chain = [chosen]
+    candidates = [chosen] if not chosen.in_cooldown else []
     if chosen.kind == "free":
-        chain += [
+        candidates += [
             engine
             for engine in _engines.values()
-            if engine.kind == "free" and engine.name != chosen.name
+            if engine.kind == "free" and engine.name != chosen.name and not engine.in_cooldown
         ]
-    return chain
+    return candidates
 
 
 def get_ai_client() -> AIClient:

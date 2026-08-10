@@ -25,6 +25,7 @@ import { PdfPage } from './components/PdfPage'
 import type { AnnotationRect } from './components/PdfPage'
 import type { PDFDocumentProxy } from './lib/pdfjs'
 import { loadDocument } from './lib/pdfjs'
+import { ReaderErrorBanner } from './components/ReaderErrorBanner'
 import { ReaderLayout } from './components/ReaderLayout'
 import { ReaderToolbar } from './components/ReaderToolbar'
 import { SelectionPopover } from './components/SelectionPopover'
@@ -67,6 +68,9 @@ export function ReaderPage() {
   const [hoveredBlockId, setHoveredBlockId] = useState<number | null>(null)
   const [activeBlockId, setActiveBlockId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The error banner can be dismissed; remembering which message was dismissed
+  // lets a fresh failure show again while a stale one stays hidden.
+  const [dismissedError, setDismissedError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   // Clicked existing highlight/note → management card at the click point.
   const [annotationCard, setAnnotationCard] = useState<{
@@ -295,6 +299,7 @@ export function ReaderPage() {
 
   async function startTranslation(force = false) {
     setError(null)
+    setDismissedError(null)
     try {
       setJob(await api.startTranslation(documentId, { engine: engine || undefined, force }))
     } catch (cause) {
@@ -310,6 +315,7 @@ export function ReaderPage() {
   const translateOneBlock = useCallback(
     async (blockId: number) => {
       setError(null)
+      setDismissedError(null)
       try {
         const updated = await api.translateBlock(documentId, blockId, {
           engine: engine || undefined,
@@ -442,11 +448,11 @@ export function ReaderPage() {
         onScaleChange={changeScale}
       />
 
-      {(error || job?.error || document.parse_error) && (
-        <p className="reader__banner error" role="alert">
-          {error ?? job?.error ?? document.parse_error}
-        </p>
-      )}
+      <ReaderErrorBanner
+        message={error ?? job?.error ?? document.parse_error ?? null}
+        dismissed={dismissedError}
+        onDismiss={setDismissedError}
+      />
 
       {position.restoredPage !== null && (
         <p className="reader__banner reader__banner--info" role="status">

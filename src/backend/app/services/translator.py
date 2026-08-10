@@ -109,6 +109,14 @@ async def _translate_with_fallback(
     """
     chain = fallback_chain(engine_name)
     first_error: TranslationError | None = None
+    # If the chosen engine is cooling down, say so instead of just trying a
+    # backup — the user needs to know why their preferred engine was skipped.
+    chosen = get_engine(engine_name)
+    if chosen.in_cooldown:
+        first_error = TranslationError(
+            f"{chosen.label} 因请求过于频繁被暂时停用"
+            f"（约 {chosen.cooldown_remaining():.0f} 秒后恢复），已尝试备用引擎。"
+        )
 
     for engine in chain:
         try:

@@ -183,7 +183,10 @@ class BingFreeEngine(TranslationEngine):
         self._fetched_at = time.monotonic()
         return self._credentials
 
-    async def availability(self) -> tuple[bool, str]:
+    async def _probe_availability(self) -> tuple[bool, str]:
+        """Bing's probe scrapes the page and translates a test string, so it is
+        a real request. The base class caches the result and respects cooldown,
+        so this only runs when the cached answer has gone stale."""
         try:
             await self._translate_single("ok", "en", "zh-CN")
         except TranslationError as exc:
