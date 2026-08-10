@@ -23,8 +23,6 @@ from app.user_config import get_user_config
 
 logger = logging.getLogger(__name__)
 
-# Paragraphs per request when translating a document.
-AI_BATCH_SIZE = 8
 AI_CHAR_LIMIT = 6000
 
 _LANG_NAMES = {
@@ -207,7 +205,15 @@ class AIEngine(TranslationEngine):
     name = "ai"
     label = "AI 翻译（OpenAI 兼容接口）"
     kind = "ai"
-    batch_size = AI_BATCH_SIZE
+    # Each paragraph is translated in its own request. The engine can still batch
+    # the *chunks* of one long paragraph (via `split_long_text` in the base
+    # runner), but never across paragraphs: the `<<<n>>>` marker scheme assumes
+    # the model outputs content in the requested order, and models occasionally
+    # shuffle them. A cross-paragraph swap is undetectable here — the markers
+    # are all present and the content is just under the wrong number — so the
+    # only safe choice is one paragraph per request. `max_concurrency` keeps
+    # throughput acceptable.
+    batch_size = 1
     max_concurrency = 3
 
     def __init__(self, client: httpx.AsyncClient) -> None:

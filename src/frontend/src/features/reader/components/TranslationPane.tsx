@@ -21,6 +21,8 @@ interface TranslationPaneProps {
   onSelectBlock: (blockId: number) => void
   /** Translate just this paragraph — cheaper than a whole document. */
   onTranslateBlock: (blockId: number) => Promise<void>
+  /** Re-translate a paragraph, ignoring its cached translation (fix misalignments). */
+  onRetranslateBlock?: (blockId: number) => Promise<void>
 }
 
 const KIND_LABELS: Record<string, string> = {
@@ -38,16 +40,17 @@ export function TranslationPane({
   onHoverBlock,
   onSelectBlock,
   onTranslateBlock,
+  onRetranslateBlock = async () => {},
 }: TranslationPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   // Which paragraphs have a request in flight, so each row can show its own
   // spinner instead of a single global one.
   const [pending, setPending] = useState<ReadonlySet<number>>(new Set())
 
-  async function translateOne(blockId: number) {
+  async function runBlock(blockId: number, action: (id: number) => Promise<void>) {
     setPending((current) => new Set(current).add(blockId))
     try {
-      await onTranslateBlock(blockId)
+      await action(blockId)
     } finally {
       setPending((current) => {
         const next = new Set(current)
@@ -103,7 +106,8 @@ export function TranslationPane({
               block={block}
               translating={translating}
               pending={pending.has(block.id)}
-              onTranslate={() => void translateOne(block.id)}
+              onTranslate={() => void runBlock(block.id, onTranslateBlock)}
+              onRetranslate={() => void runBlock(block.id, onRetranslateBlock)}
             />
           </article>
         )
@@ -117,14 +121,36 @@ function TranslationBody({
   translating,
   pending,
   onTranslate,
+  onRetranslate,
 }: {
   block: Block
   translating: boolean
   pending: boolean
   onTranslate: () => void
+  onRetranslate: () => void
 }) {
   if (block.translation?.trim()) {
-    return <p className="translation-block__target">{block.translation}</p>
+    return (
+      <>
+        <p className="translation-block__target">{block.translation}</p>
+        {pending ? (
+          <p className="translation-block__pending">重译中…</p>
+        ) : (
+          <button
+            type="button"
+            className="translation-block__translate"
+            data-testid={`retranslate-block-${block.id}`}
+            title="忽略已存译文，重新翻译本段（修复错位译文）"
+            onClick={(event) => {
+              event.stopPropagation()
+              onRetranslate()
+            }}
+          >
+            强制重建本段
+          </button>
+        )}
+      </>
+    )
   }
   if (!isTranslatable(block)) {
     return <p className="translation-block__skipped">（公式与参考文献不翻译）</p>

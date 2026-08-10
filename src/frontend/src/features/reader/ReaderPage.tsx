@@ -320,13 +320,14 @@ export function ReaderPage() {
   }
 
   /** Translate one paragraph, patching just that row rather than refetching all. */
-  const translateOneBlock = useCallback(
-    async (blockId: number) => {
+  const translateBlock = useCallback(
+    async (blockId: number, force: boolean) => {
       setError(null)
       setDismissedError(null)
       try {
         const updated = await api.translateBlock(documentId, blockId, {
           engine: engine || undefined,
+          force,
         })
         setBlocks((current) =>
           current.map((block) =>
@@ -338,6 +339,15 @@ export function ReaderPage() {
       }
     },
     [documentId, engine],
+  )
+
+  const translateOneBlock = useCallback(
+    (blockId: number) => translateBlock(blockId, false),
+    [translateBlock],
+  )
+  const retranslateOneBlock = useCallback(
+    (blockId: number) => translateBlock(blockId, true),
+    [translateBlock],
   )
 
   async function changeEngine(next: string) {
@@ -429,6 +439,7 @@ export function ReaderPage() {
         onHoverBlock={setHoveredBlockId}
         onSelectBlock={jumpToBlock}
         onTranslateBlock={translateOneBlock}
+        onRetranslateBlock={retranslateOneBlock}
       />
     ) : null
 
@@ -444,6 +455,7 @@ export function ReaderPage() {
         isTranslating={Boolean(isTranslating)}
         progress={progress}
         onStartTranslation={() => void startTranslation(false)}
+        onForceRetranslate={() => void startTranslation(true)}
         onCancelTranslation={() => void cancelTranslation()}
         outlineActive={outlineOpen}
         translationActive={rightMode === 'translation'}

@@ -25,6 +25,7 @@ function renderToolbar(overrides: Partial<Parameters<typeof ReaderToolbar>[0]> =
       isTranslating={false}
       progress={{ done: 0, total: 256 }}
       onStartTranslation={NOOP}
+      onForceRetranslate={NOOP}
       onCancelTranslation={NOOP}
       outlineActive={false}
       translationActive
@@ -87,6 +88,13 @@ describe('ReaderToolbar', () => {
     const job = { status: 'done' } as unknown as TranslateJob
     renderToolbar({ job })
     expect(screen.getByRole('button', { name: '重新翻译' })).toBeInTheDocument()
+  })
+
+  it('emits a force retranslate event from the 强制重建 button', () => {
+    const onForceRetranslate = vi.fn()
+    renderToolbar({ onForceRetranslate })
+    screen.getByRole('button', { name: '强制重建' }).click()
+    expect(onForceRetranslate).toHaveBeenCalledTimes(1)
   })
 
   it('emits the correct toggle events', () => {

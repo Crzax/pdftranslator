@@ -92,6 +92,24 @@ describe('TranslationPane', () => {
     expect(onTranslateBlock).toHaveBeenCalledWith(5)
   })
 
+  it('offers a per-paragraph 强制重建本段 button on translated rows', async () => {
+    const onRetranslateBlock = vi.fn().mockResolvedValue(undefined)
+    render(
+      <TranslationPane
+        blocks={[block({ id: 8, translation: '旧译文' })]}
+        activeBlockId={null}
+        hoveredBlockId={null}
+        translating={false}
+        onHoverBlock={noop}
+        onSelectBlock={noop}
+        onTranslateBlock={noopAsync}
+        onRetranslateBlock={onRetranslateBlock}
+      />,
+    )
+    await userEvent.click(screen.getByTestId('retranslate-block-8'))
+    expect(onRetranslateBlock).toHaveBeenCalledWith(8)
+  })
+
   it('does not scroll the pane when the translate button is clicked', async () => {
     // The button sits inside the row, whose click handler jumps the PDF pane.
     const onSelectBlock = vi.fn()

@@ -362,13 +362,29 @@ def _ai_response(content: str):
 
 
 @respx.mock
-async def test_ai_batches_paragraphs_into_one_request(client, ai_configured):
-    route = respx.post(AI_URL).mock(
-        return_value=_ai_response("<<<1>>>\n第一段译文\n\n<<<2>>>\n第二段译文")
-    )
+async def test_ai_translates_each_paragraph_in_its_own_request(client, ai_configured):
+    """Cross-paragraph batching via `<<<n>>>` markers is unsafe: the model can
+    return all markers but shuffle the content between them, and there is no
+    way to detect that. One paragraph per request is the only guarantee."""
+    route = respx.post(AI_URL).mock(return_value=_ai_response("单段译文"))
     result = await AIEngine(client).translate(["First para.", "Second para."], "en", "zh-CN")
-    assert result == ["第一段译文", "第二段译文"]
-    assert route.call_count == 1  # batching is what keeps us under rate limits
+    assert result == ["单段译文", "单段译文"]
+    assert route.call_count == 2  # one request per paragraph
+
+
+@respx.mock
+async def test_ai_marker_batch_recovers_missing_markers(client, ai_configured):
+    """The marker path is still used for long-paragraph chunks; a missing
+    marker must trigger a single retry for that chunk, not a silent loss."""
+    responses = [
+        _ai_response("<<<1>>>\n第一块\n\n<<<3>>>\n第三块"),  # <<<2>>> missing
+        _ai_response("第二块"),
+    ]
+    respx.post(AI_URL).mock(side_effect=responses)
+    engine = AIEngine(client)
+    result = await engine._translate_batch(["a", "b", "c"], "en", "zh-CN")
+    assert result == ["第一块", "第二块", "第三块"]
+    assert respx.calls.call_count == 2
 
 
 @respx.mock
@@ -383,18 +399,6 @@ async def test_ai_ignores_reasoning_content(client, ai_configured):
         )
     )
     assert await AIEngine(client).translate_one("text", "en", "zh-CN") == "译文"
-
-
-@respx.mock
-async def test_ai_retries_paragraphs_missing_from_a_batch(client, ai_configured):
-    """A model that skips a marker must not silently lose that paragraph."""
-    responses = [
-        _ai_response("<<<1>>>\n第一段\n\n<<<3>>>\n第三段"),  # <<<2>>> missing
-        _ai_response("第二段"),
-    ]
-    respx.post(AI_URL).mock(side_effect=responses)
-    result = await AIEngine(client).translate(["a", "b", "c"], "en", "zh-CN")
-    assert result == ["第一段", "第二段", "第三段"]
 
 
 @respx.mock
