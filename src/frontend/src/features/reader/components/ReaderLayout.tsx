@@ -37,7 +37,9 @@ interface ReaderLayoutProps {
 }
 
 const MIN_SIDE = 15
-const MAX_SIDE = 50
+// A drawer can take almost the whole row; `MIN_PDF` is what keeps the PDF
+// visible. Capping at 50% made the PDF feel stuck at half the width.
+const MAX_SIDE = 85
 // A hard floor for the PDF pane: the splitter is useless below this.
 const MIN_PDF = 10
 

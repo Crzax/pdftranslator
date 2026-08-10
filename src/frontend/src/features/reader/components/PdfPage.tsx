@@ -50,6 +50,8 @@ interface PdfPageProps {
   annotations: AnnotationRect[]
   onHoverBlock: (blockId: number | null) => void
   onSelectBlock: (blockId: number) => void
+  /** Called when the user clicks empty page area, so the active highlight can clear. */
+  onClearSelection: () => void
   /** Called when the user clicks an internal link (PDF goto). */
   onJumpToPage: (page: number) => void
   /** Called when the user clicks an existing highlight/note on the page. */
@@ -89,6 +91,7 @@ export function PdfPage({
   annotations,
   onHoverBlock,
   onSelectBlock,
+  onClearSelection,
   onJumpToPage,
   onAnnotationClick,
 }: PdfPageProps) {
@@ -295,7 +298,13 @@ export function PdfPage({
       }
     }
     const block = blockAt(event)
-    if (block) onSelectBlock(block.id)
+    if (block) {
+      onSelectBlock(block.id)
+    } else {
+      // A click on empty page space drops the active highlight, so the yellow
+      // selection does not linger after the user moves on.
+      onClearSelection()
+    }
   }
 
   return (

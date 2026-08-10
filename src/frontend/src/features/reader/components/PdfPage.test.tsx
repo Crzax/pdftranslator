@@ -112,6 +112,7 @@ const props = {
   annotations: [],
   onHoverBlock: () => {},
   onSelectBlock: () => {},
+  onClearSelection: () => {},
   onJumpToPage: () => {},
 }
 
@@ -353,6 +354,26 @@ describe('PdfPage annotation clicks', () => {
     clickAt(layer, 0.15, 0.15)
     expect(onAnnotationClick).not.toHaveBeenCalled()
     expect(onSelectBlock).toHaveBeenCalledWith(1)
+  })
+
+  it('clears the selection on a click in empty page space', async () => {
+    const onSelectBlock = vi.fn()
+    const onClearSelection = vi.fn()
+    const { container } = render(
+      <PdfPage
+        pdf={fakePdf()}
+        scale={1}
+        {...props}
+        onSelectBlock={onSelectBlock}
+        onClearSelection={onClearSelection}
+      />,
+    )
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled())
+    const layer = container.querySelector<HTMLElement>('.pdf-page__text-layer')!
+    // (0.5, 0.9) is far below the block's (0.1..0.9, 0.1..0.2) band.
+    clickAt(layer, 0.5, 0.9)
+    expect(onSelectBlock).not.toHaveBeenCalled()
+    expect(onClearSelection).toHaveBeenCalled()
   })
 })
 

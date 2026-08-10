@@ -395,6 +395,7 @@ export function ReaderPage() {
         hoveredBlockId={hoveredBlockId}
         onHoverBlock={setHoveredBlockId}
         onSelectBlock={setActiveBlockId}
+        onClearSelection={() => setActiveBlockId(null)}
         onJumpToPage={jumpToPage}
         onAnnotationClick={(annotation, anchor) =>
           setAnnotationCard({ id: annotation.id, anchor })

@@ -378,11 +378,12 @@ blockquote {
   padding: 24px;
   display: flex;
   flex-direction: column;
-  /* `center` would clip the left overflow once a zoomed page is wider than the
-     pane: the excess splits to both sides but only the right side is
-     scrollable. `safe center` centres while the page fits and falls back to
-     flex-start when it does not, keeping the left edge reachable. */
-  align-items: safe center;
+  /* Always centre the page so the PDF tracks EITHER splitter. `safe center`
+     hugs an over-wide page to the left edge, so growing the right drawer only
+     clipped the right side and the page looked frozen. The trade-off (a
+     highly-zoomed page loses a little reachable area on the left) is the
+     standard centred-viewer behaviour. */
+  align-items: center;
   gap: 24px;
   background: var(--bg);
 }
