@@ -171,12 +171,18 @@ async def test_force_retranslates_and_overwrites(api: httpx.AsyncClient, pdf_byt
     route = respx.get(GOOGLE_URL).mock(side_effect=_google_echo("【一】"))
     document = await _ready_document(api, pdf_bytes)
     await api.post(f"/api/documents/{document['id']}/translate", json={})
-    await _wait_job(api, document["id"])
+    first_job = await _wait_job(api, document["id"])
     calls_before = route.call_count
+    total = first_job["block_total"]
 
     respx.get(GOOGLE_URL).mock(side_effect=_google_echo("【二】"))
     await api.post(f"/api/documents/{document['id']}/translate", json={"force": True})
-    await _wait_job(api, document["id"])
+    second_job = await _wait_job(api, document["id"])
+
+    # A force rerun rewrites the same rows in place; the counter must not
+    # double-count the first run.
+    assert second_job["translated_blocks"] == total == first_job["translated_blocks"]
+    assert second_job["translated_blocks"] <= total
 
     blocks = (await api.get(f"/api/documents/{document['id']}/blocks")).json()["blocks"]
     translated = [b["translation"] for b in blocks if b["translation"]]
