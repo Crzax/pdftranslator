@@ -264,8 +264,8 @@ async def _run_document_job(
         # Force-retranslates rewrite the same (block_id, engine, target_lang)
         # rows in place, so the counter must restart from zero or it will end
         # up doubling the previous run's total.
-        document.translated_blocks = 0 if force else await _count_translated(
-            session, document_id, engine_name, target_lang
+        document.translated_blocks = (
+            0 if force else await _count_translated(session, document_id, engine_name, target_lang)
         )
         await session.commit()
 
