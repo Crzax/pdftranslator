@@ -252,9 +252,12 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
       </div>
 
       {error && (
-        <p className="error small" role="alert">
-          {error}
-        </p>
+        <div className="assistant__error" role="alert">
+          <p className="error small">{error}</p>
+          <button type="button" className="chip" onClick={() => setError(null)}>
+            知道了
+          </button>
+        </div>
       )}
 
       <form

@@ -2,12 +2,20 @@
  * Minimal Markdown renderer for assistant output.
  *
  * Hand-written rather than pulling in a library: models emit a narrow, stable
- * subset (headings, bold/italic/code, lists, blockquotes, fences, rules), and
- * building React elements directly means no `dangerouslySetInnerHTML` and thus
- * no HTML-injection surface for text that comes back from a remote model.
+ * subset (headings, bold/italic/code, lists, blockquotes, fences, rules,
+ * tables), and building React elements directly means no `dangerouslySetInnerHTML`
+ * and thus no HTML-injection surface for text that comes back from a remote model.
+ *
+ * The one exception is math: LaTeX is handed to KaTeX, whose output is the only
+ * HTML we inject. KaTeX runs with `trust: false` (its default), so commands
+ * that could carry markup (`\href`, `\htmlClass`, …) are refused and the source
+ * text is escaped, keeping the injection surface closed.
  */
 
 import type { ReactNode } from 'react'
+
+import katex from 'katex'
+import 'katex/dist/katex.min.css'
 
 interface MarkdownProps {
   children: string
@@ -34,6 +42,30 @@ const TABLE_DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$|^\s*:?-
 /** Leading-whitespace width, with a tab counted as two columns. */
 const indentOf = (line: string): number => (/^(\s*)/.exec(line)?.[1] ?? '').replace(/\t/g, '  ').length
 
+// Display math opens with `$$` or `\[`; group 2 captures the rest of the line,
+// which may close the block on the same line (`$$x$$`).
+const DISPLAY_MATH_OPEN = /^\s*(\$\$|\\\[)(.*)$/
+
+// Display math embedded inside a paragraph: `\[...\]` or a same-line `$$...$$`.
+// Models often put `\[ ... \]` in the middle of prose, not on its own line.
+const DISPLAY_MATH_INLINE = /\\\[(.+?)\\\]|\$\$([^$]+)\$\$/g
+
+/** Render a LaTeX expression. `throwOnError: false` degrades malformed input
+ *  to red source text instead of throwing, so a half-streamed formula never
+ *  crashes the panel. */
+function renderMath(tex: string, display: boolean, key: number): ReactNode {
+  const html = katex.renderToString(tex, {
+    displayMode: display,
+    throwOnError: false,
+    strict: false,
+  })
+  return display ? (
+    <div key={key} className="md-math md-math--block" dangerouslySetInnerHTML={{ __html: html }} />
+  ) : (
+    <span key={key} className="md-math" dangerouslySetInnerHTML={{ __html: html }} />
+  )
+}
+
 function renderBlocks(source: string): ReactNode[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   const out: ReactNode[] = []
@@ -58,6 +90,39 @@ function renderBlocks(source: string): ReactNode[] {
           <code>{body.join('\n')}</code>
         </pre>,
       )
+      continue
+    }
+
+    // Display math: `$$...$$` or `\[...\]`, on one line or spanning several.
+    const mathOpen = DISPLAY_MATH_OPEN.exec(line)
+    if (mathOpen) {
+      const opener = mathOpen[1] ?? '$$'
+      const closer = opener === '$$' ? '$$' : '\\]'
+      const rest = mathOpen[2] ?? ''
+      const body: string[] = []
+      const closeAt = rest.indexOf(closer)
+      if (closeAt >= 0) {
+        // Single-line form: `$$x$$`.
+        const tex = rest.slice(0, closeAt).trim()
+        if (tex) body.push(tex)
+        index += 1
+      } else {
+        if (rest.trim()) body.push(rest.trim())
+        index += 1
+        while (index < lines.length) {
+          const current = lines[index] ?? ''
+          const end = current.indexOf(closer)
+          if (end >= 0) {
+            const tex = current.slice(0, end).trim()
+            if (tex) body.push(tex)
+            index += 1
+            break
+          }
+          body.push(current.trim())
+          index += 1
+        }
+      }
+      out.push(renderMath(body.join('\n'), true, key++))
       continue
     }
 
@@ -241,11 +306,31 @@ function renderBlocks(source: string): ReactNode[] {
       index += 1
     }
     if (paragraph.length) {
-      out.push(
-        <p key={key++} className="md-p">
-          {renderInline(paragraph.join(' '))}
-        </p>,
-      )
+      // A paragraph may embed display math (`\[...\]` / `$$...$$`) mid-sentence;
+      // split it into prose paragraphs and centered math blocks.
+      const text = paragraph.join(' ')
+      let cursor = 0
+      for (const match of text.matchAll(DISPLAY_MATH_INLINE)) {
+        const start = match.index ?? 0
+        const before = text.slice(cursor, start)
+        if (before.trim()) {
+          out.push(
+            <p key={key++} className="md-p">
+              {renderInline(before)}
+            </p>,
+          )
+        }
+        out.push(renderMath((match[1] ?? match[2] ?? '').trim(), true, key++))
+        cursor = start + match[0].length
+      }
+      const tail = text.slice(cursor)
+      if (tail.trim()) {
+        out.push(
+          <p key={key++} className="md-p">
+            {renderInline(tail)}
+          </p>,
+        )
+      }
     }
   }
 
@@ -254,9 +339,10 @@ function renderBlocks(source: string): ReactNode[] {
 
 // --- inline level -----------------------------------------------------------
 
-// Order matters: code first so its contents are never re-parsed, then the
-// longer bold markers before the single-character italic ones.
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(\[[^\]]+\]\([^)]+\))/g
+// Order matters: inline math and code first so their contents are never
+// re-parsed, then the longer bold markers before the single-character italic
+// ones. `\(...\)` is the LaTeX inline delimiter; its body is opaque.
+const INLINE = /(\\\((?:\\.|[^\\])*?\\\))|(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(\[[^\]]+\]\([^)]+\))/g
 
 function renderInline(text: string): ReactNode[] {
   const out: ReactNode[] = []
@@ -268,7 +354,9 @@ function renderInline(text: string): ReactNode[] {
     if (start > cursor) out.push(text.slice(cursor, start))
     const token = match[0]
 
-    if (token.startsWith('`')) {
+    if (token.startsWith('\\(')) {
+      out.push(renderMath(token.slice(2, -2), false, key++))
+    } else if (token.startsWith('`')) {
       out.push(
         <code key={key++} className="md-code">
           {token.slice(1, -1)}

@@ -204,3 +204,68 @@ describe('Markdown lists as models actually emit them', () => {
     expect(root.querySelector('p.md-p')).toHaveTextContent('a | b | c')
   })
 })
+
+describe('Markdown math', () => {
+  it('renders an inline formula with KaTeX', () => {
+    const root = renderMarkdown('期望值 \\( \\mathbb{E}[r(y|x)] \\) 的梯度')
+    const katex = root.querySelector('.md-math')
+    expect(katex).not.toBeNull()
+    expect(katex?.querySelector('.katex')).not.toBeNull()
+    // The delimiters must not survive into the visible text.
+    expect(root.textContent).not.toContain('\\(')
+  })
+
+  it('renders a single-line display formula', () => {
+    const root = renderMarkdown('$$ \\nabla_\\theta J(\\theta) = 0 $$')
+    const block = root.querySelector('.md-math--block')
+    expect(block).not.toBeNull()
+    expect(block?.querySelector('.katex-display')).not.toBeNull()
+  })
+
+  it('renders a multi-line display formula', () => {
+    const root = renderMarkdown('$$\nE = mc^2\n$$')
+    const block = root.querySelector('.md-math--block')
+    expect(block).not.toBeNull()
+    expect(block?.querySelector('.katex-display')).not.toBeNull()
+    expect(root.textContent).not.toContain('$$')
+  })
+
+  it('renders the LaTeX bracket display form', () => {
+    const root = renderMarkdown('\\[\n\\sum_{i=1}^{n} x_i\n\\]')
+    expect(root.querySelector('.md-math--block')).not.toBeNull()
+    expect(root.textContent).not.toContain('\\[')
+  })
+
+  it('renders a bracket display formula embedded mid-sentence', () => {
+    // Models put `\[ ... \]` inside prose rather than on its own line.
+    const root = renderMarkdown(
+      '该等式利用了恒等式：\\[ \\nabla_\\theta \\log \\pi_\\theta(y|x) = \\frac{\\nabla_\\theta \\pi_\\theta(y|x)}{\\pi_\\theta(y|x)} \\] 因此：',
+    )
+    const block = root.querySelector('.md-math--block')
+    expect(block).not.toBeNull()
+    expect(block?.querySelector('.katex-display')).not.toBeNull()
+    // Surrounding prose survives, and the delimiters do not.
+    expect(root.textContent).toContain('该等式利用了恒等式')
+    expect(root.textContent).toContain('因此：')
+    expect(root.textContent).not.toContain('\\[')
+  })
+
+  it('renders several bracket formulas in one paragraph', () => {
+    const root = renderMarkdown(
+      '由 \\[ a = b \\] 与 \\[ c = d \\] 可知结果成立。',
+    )
+    expect(root.querySelectorAll('.md-math--block')).toHaveLength(2)
+  })
+
+  it('does not crash on malformed math', () => {
+    const root = renderMarkdown('这一段 \\( \\frac{1}{2 没有闭合')
+    expect(root.querySelector('p.md-p')).not.toBeNull()
+    expect(root.textContent).toContain('这一段')
+  })
+
+  it('does not let math swallow a bold marker that follows it', () => {
+    const root = renderMarkdown('\\( x \\) 之后是 **重点**')
+    expect(root.querySelector('.md-math')).not.toBeNull()
+    expect(root.querySelector('strong')).toHaveTextContent('重点')
+  })
+})

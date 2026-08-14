@@ -48,6 +48,19 @@ type RightMode = 'translation' | 'assistant' | null
 // annotation prop's referential identity stays stable and pages don't re-render.
 const EMPTY_ANNOTATIONS: AnnotationRect[] = []
 
+// The outline (书签) drawer's open/closed state is remembered per document so a
+// drawer the user closed stays closed on return — "last state wins".
+const outlineKey = (id: number) => `pdft:reader-outline:${id}`
+
+function readOutline(id: number): boolean {
+  try {
+    const raw = window.localStorage.getItem(outlineKey(id))
+    return raw === null ? true : raw === '1'
+  } catch {
+    return true
+  }
+}
+
 export function ReaderPage() {
   const { id } = useParams<{ id: string }>()
   const documentId = Number(id)
@@ -61,15 +74,18 @@ export function ReaderPage() {
   const [engine, setEngine] = useState<string>('')
   const [scale, setScale] = useState(1)
   // Left drawer: outline (PDF 书签). Toggling it never touches the right side.
-  const [outlineOpen, setOutlineOpen] = useState(true)
+  // Initialised from localStorage so a drawer the user closed stays closed.
+  const [outlineOpen, setOutlineOpen] = useState(() => readOutline(documentId))
   // Right side: mutually exclusive. Default to translation open so users see
   // the bilingual view immediately.
   const [rightMode, setRightMode] = useState<RightMode>('translation')
   const [hoveredBlockId, setHoveredBlockId] = useState<number | null>(null)
   const [activeBlockId, setActiveBlockId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
-  // The error banner can be dismissed; remembering which message was dismissed
-  // lets a fresh failure show again while a stale one stays hidden.
+  // The banner can be dismissed; remembering the dismissed message hides it for
+  // the rest of this visit while a fresh failure still shows again. Legacy job
+  // errors loaded on entry are treated as already seen, so they don't nag on
+  // re-entry — a re-triggered failure is a fresh message and reappears.
   const [dismissedError, setDismissedError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   // Clicked existing highlight/note → management card at the click point.
@@ -101,6 +117,22 @@ export function ReaderPage() {
     },
     [documentId],
   )
+
+  // React Router reuses this component when navigating document→document, so
+  // the drawer state must be re-read for the new id.
+  useEffect(() => {
+    setOutlineOpen(readOutline(documentId))
+    setDismissedError(null)
+  }, [documentId])
+
+  // Persist the drawer state for this document.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(outlineKey(documentId), outlineOpen ? '1' : '0')
+    } catch {
+      // Best-effort persistence.
+    }
+  }, [documentId, outlineOpen])
 
   // Load: document metadata + engine list + PDF + first batch of blocks +
   // existing annotations + translation job. Runs once per document id.
@@ -134,7 +166,12 @@ export function ReaderPage() {
         ])
         if (cancelled) return
         setPdf(loaded)
-        setJob(await api.getTranslationJob(documentId))
+        const loadedJob = await api.getTranslationJob(documentId)
+        setJob(loadedJob)
+        // A job/parse error left over from a previous visit was already seen;
+        // don't re-announce it on entry. Re-triggering translation surfaces a
+        // fresh message via `error`/`job.error`, which the banner shows again.
+        if (!cancelled) setDismissedError(loadedJob.error ?? detail.parse_error ?? null)
       } catch (cause) {
         if (!cancelled) setError(cause instanceof Error ? cause.message : '加载失败')
       } finally {
@@ -375,6 +412,8 @@ export function ReaderPage() {
     [],
   )
 
+  const dismissError = useCallback((message: string) => setDismissedError(message), [])
+
   const selectionContext = useMemo(() => {
     if (!selection) return { context: '', page: document?.last_read_page ?? 1 }
     const source = findSourceBlock(blocks, selection.text)
@@ -472,7 +511,7 @@ export function ReaderPage() {
       <ReaderErrorBanner
         message={error ?? job?.error ?? document.parse_error ?? null}
         dismissed={dismissedError}
-        onDismiss={setDismissedError}
+        onDismiss={dismissError}
       />
 
       {position.restoredPage !== null && (

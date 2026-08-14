@@ -95,3 +95,33 @@ describe('AssistantPanel composer IME handling', () => {
     expect(body).toContain('你好')
   })
 })
+
+describe('AssistantPanel error handling', () => {
+  it('shows a dismissible error and clears it without re-entering', async () => {
+    // The ask endpoint streams an error frame so the panel surfaces it.
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/assistant/ask')) {
+        return Promise.resolve(
+          streamResponse([sseFrame({ type: 'error', message: 'network error' })]),
+        )
+      }
+      if (url.includes('/assistant/history')) {
+        return Promise.resolve(jsonResponse([]))
+      }
+      return Promise.resolve(jsonResponse({}))
+    })
+
+    const textarea = renderPanel()
+    fireEvent.change(textarea, { target: { value: '你好' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: false })
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('network error')
+    expect(screen.getByRole('button', { name: '知道了' })).toBeInTheDocument()
+
+    // Dismissing clears the error; it should not reappear on its own.
+    fireEvent.click(screen.getByRole('button', { name: '知道了' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+})
