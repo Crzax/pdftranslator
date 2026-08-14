@@ -116,6 +116,10 @@ export interface ChatMessage {
   id: number
   role: 'user' | 'assistant'
   content: string
+  /** Chain-of-thought of the assistant's answer, if the model produced any. */
+  reasoning?: string
+  /** Images (base64 data URLs) the user attached to this question. */
+  images?: string[]
   citations: Citation[]
   created_at: string
 }
@@ -153,6 +157,7 @@ export interface SearchHit {
 /** Streaming events emitted by the assistant's ask endpoint. */
 export type AskEvent =
   | { type: 'citations'; citations: Citation[] }
+  | { type: 'reasoning'; text: string }
   | { type: 'delta'; text: string }
   | { type: 'done'; content: string; citations: Citation[] }
   | { type: 'error'; message: string }

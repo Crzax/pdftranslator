@@ -430,12 +430,12 @@ export async function askAssistant(
   id: number,
   question: string,
   onEvent: (event: AskEvent) => void,
-  options: { topK?: number; signal?: AbortSignal } = {},
+  options: { topK?: number; signal?: AbortSignal; images?: string[] } = {},
 ): Promise<void> {
   const response = await fetch(`${BASE}/documents/${id}/assistant/ask`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question, top_k: options.topK ?? 6 }),
+    body: JSON.stringify({ question, top_k: options.topK ?? 6, images: options.images ?? [] }),
     signal: options.signal,
   })
   if (!response.ok) {

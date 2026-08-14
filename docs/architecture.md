@@ -139,9 +139,9 @@ POST /api/documents/{id}/translate
 
 提问：POST .../ask
   → BM25 取最相关段落（无命中则回退到开头段落）
-  → 组装：摘要 + 相关段落 + 最近 6 轮对话 + 问题
-  → SSE 流式返回：citations → delta… → done
-  → 两轮对话入库
+  → 组装：摘要 + 相关段落 + 最近 6 轮对话 + 问题（可带多张图，走 image_url）
+  → SSE 流式返回：citations → (reasoning|delta)… → done
+  → 两轮对话入库（assistant 轮含 reasoning，user 轮含图片）
 ```
 
 **先发 citations 再发正文**，用户能在模型还在生成时就看到答案基于哪几页。上游报错会作为 `error` 事件下发并落库，会话记录里不会出现无声的空档。
@@ -152,8 +152,10 @@ POST /api/documents/{id}/translate
 
 问答与摘要都走 SSE 流式，避免"等整段生成完才显示"。
 
-- **问答** `POST .../assistant/ask`：先发 `citations`（来源），再逐块 `delta`，最后 `done`。前端增量渲染。
+- **问答** `POST .../assistant/ask`：先发 `citations`（来源），再逐块 `delta`（正文）与 `reasoning`（思考），最后 `done`。前端增量渲染；思考过程单独进可折叠框（生成中展开、结束后收起），正文用 Markdown 渲染。可选 `images` 数组（base64 data URL）走 OpenAI 多模态 `image_url`，需视觉模型；纯文本模型的报错原样透传提示换模型。多图随提问持久化，历史重载后仍显示在用户气泡。
 - **摘要** `POST .../assistant/summary/stream`：`delta` 逐块流式；若已缓存立即发 `cached`（不调模型）；结束发 `done`。结果照常持久化到 `document_summaries`，二次打开直接命中缓存。
+
+推理模型（Qwen3/DeepSeek-R1 等）流式把思考放 `reasoning`、正文放 `content`，字段名又因框架而异（`reasoning`/`reasoning_content`），后端统一归一化为 `(reasoning, content)` 元组。**AI 翻译**也走流式，并额外传 `chat_template_kwargs: {"enable_thinking": false}` 跳过思考让译文直达 `content`；翻译只信任 `content`，content 为空即报错，不拿思考过程当译文。
 
 两者都用 fetch + 手动 SSE 解析（POST body 排除 EventSource）。nginx 对 `/api/` 已关 gzip 与代理缓冲，避免压缩把流攒成一个块再发。
 

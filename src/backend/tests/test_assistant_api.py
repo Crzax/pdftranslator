@@ -24,6 +24,20 @@ def _sse_stream(*chunks: str) -> httpx.Response:
     return httpx.Response(200, text="".join(lines))
 
 
+def _sse_reasoning_stream(reasoning: str, content: str) -> httpx.Response:
+    """A reasoning-model SSE response: chain-of-thought then content.
+
+    Uses both `reasoning_content` (OpenAI/DeepSeek) and `reasoning` (Qwen/vLLM)
+    in separate chunks so the parser must accept either field name.
+    """
+    half = len(reasoning) // 2
+    thinking_a = json.dumps({"choices": [{"delta": {"reasoning_content": reasoning[:half]}}]})
+    thinking_b = json.dumps({"choices": [{"delta": {"reasoning": reasoning[half:]}}]})
+    body_chunks = json.dumps({"choices": [{"delta": {"content": content}}]})
+    body = f"data: {thinking_a}\n\ndata: {thinking_b}\n\ndata: {body_chunks}\n\ndata: [DONE]\n\n"
+    return httpx.Response(200, text=body)
+
+
 async def _configure_ai(api: httpx.AsyncClient):
     await api.put(
         "/api/settings",
@@ -321,6 +335,160 @@ async def test_ask_without_ai_configured_streams_an_error(api: httpx.AsyncClient
     )
     assert events == [{"type": "error", "message": events[0]["message"]}]
     assert "尚未配置" in events[0]["message"]
+
+
+@respx.mock
+async def test_ask_with_image_sends_a_multimodal_user_turn(
+    api: httpx.AsyncClient, pdf_bytes: bytes
+):
+    """An image is forwarded to the model as an OpenAI image_url content part."""
+    await _configure_ai(api)
+    route = respx.post(AI_URL).mock(return_value=_sse_stream("图中的公式是 E=mc²。"))
+    document = await _ready_document(api, pdf_bytes)
+    image = "data:image/png;base64,iVBORw0KGgo="
+
+    events = await _collect_sse(
+        api,
+        f"/api/documents/{document['id']}/assistant/ask",
+        {"question": "这个公式是什么", "images": [image]},
+    )
+    assert events[-1]["content"] == "图中的公式是 E=mc²。"
+
+    body = json.loads(route.calls.last.request.content)
+    content = body["messages"][-1]["content"]
+    assert isinstance(content, list)
+    assert content[0]["type"] == "text"
+    assert "这个公式是什么" in content[0]["text"]
+    assert content[1] == {"type": "image_url", "image_url": {"url": image}}
+
+
+@respx.mock
+async def test_ask_with_multiple_images_sends_them_all(api: httpx.AsyncClient, pdf_bytes: bytes):
+    """Multiple images become multiple image_url parts in the user turn."""
+    await _configure_ai(api)
+    route = respx.post(AI_URL).mock(return_value=_sse_stream("综合回答"))
+    document = await _ready_document(api, pdf_bytes)
+    imgs = [
+        "data:image/png;base64,AAAA",
+        "data:image/png;base64,BBBB",
+        "data:image/png;base64,CCCC",
+    ]
+
+    await _collect_sse(
+        api,
+        f"/api/documents/{document['id']}/assistant/ask",
+        {"question": "看这几张图", "images": imgs},
+    )
+
+    content = json.loads(route.calls.last.request.content)["messages"][-1]["content"]
+    urls = [p["image_url"]["url"] for p in content if p["type"] == "image_url"]
+    assert urls == imgs
+
+
+@respx.mock
+async def test_ask_persists_user_images_into_history(api: httpx.AsyncClient, pdf_bytes: bytes):
+    """Images attached to a question are stored on the user turn so the
+    question bubble keeps showing them after a history reload."""
+    await _configure_ai(api)
+    respx.post(AI_URL).mock(return_value=_sse_stream("回答"))
+    document = await _ready_document(api, pdf_bytes)
+    imgs = ["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"]
+
+    await _collect_sse(
+        api,
+        f"/api/documents/{document['id']}/assistant/ask",
+        {"question": "看图", "images": imgs},
+    )
+    history = (await api.get(f"/api/documents/{document['id']}/assistant/history")).json()
+    user_turn = [m for m in history if m["role"] == "user"]
+    assert user_turn and user_turn[0]["images"] == imgs
+
+
+@respx.mock
+async def test_ask_with_image_surfaces_vision_model_error(api: httpx.AsyncClient, pdf_bytes: bytes):
+    """A pure-text model's rejection propagates so the user knows to switch."""
+    await _configure_ai(api)
+    respx.post(AI_URL).mock(
+        return_value=httpx.Response(
+            400, json={"error": {"message": "This model does not support images"}}
+        )
+    )
+    document = await _ready_document(api, pdf_bytes)
+
+    events = await _collect_sse(
+        api,
+        f"/api/documents/{document['id']}/assistant/ask",
+        {
+            "question": "看图",
+            "images": ["data:image/png;base64,iVBORw0KGgo="],
+        },
+    )
+    errors = [e for e in events if e["type"] == "error"]
+    assert errors and "does not support images" in errors[0]["message"]
+
+
+@respx.mock
+async def test_ask_streams_reasoning_and_content_as_separate_events(
+    api: httpx.AsyncClient, pdf_bytes: bytes
+):
+    """Reasoning-model deltas carry `reasoning` separately from `content`.
+
+    The SSE stream must expose both as distinct events so the UI can fold the
+    chain-of-thought while rendering the answer inline.
+    """
+    await _configure_ai(api)
+    respx.post(AI_URL).mock(return_value=_sse_reasoning_stream("考虑中", "最终答案"))
+    document = await _ready_document(api, pdf_bytes)
+
+    events = await _collect_sse(
+        api, f"/api/documents/{document['id']}/assistant/ask", {"question": "问题"}
+    )
+    reasoning_events = [e for e in events if e["type"] == "reasoning"]
+    delta_events = [e for e in events if e["type"] == "delta"]
+    assert reasoning_events and "".join(e["text"] for e in reasoning_events) == "考虑中"
+    assert delta_events and "".join(e["text"] for e in delta_events) == "最终答案"
+    assert events[-1]["type"] == "done"
+    assert events[-1]["content"] == "最终答案"
+
+
+@respx.mock
+async def test_reasoning_is_persisted_and_returned_in_history(
+    api: httpx.AsyncClient, pdf_bytes: bytes
+):
+    """The chain-of-thought must survive the stream so the UI can re-render a
+    collapsed thinking block after a history reload, not just while streaming."""
+    await _configure_ai(api)
+    respx.post(AI_URL).mock(return_value=_sse_reasoning_stream("深层思考", "最终答案"))
+    document = await _ready_document(api, pdf_bytes)
+
+    await _collect_sse(api, f"/api/documents/{document['id']}/assistant/ask", {"question": "问题"})
+    history = (await api.get(f"/api/documents/{document['id']}/assistant/history")).json()
+    assistant = [m for m in history if m["role"] == "assistant"]
+    assert assistant and assistant[0]["reasoning"] == "深层思考"
+    assert assistant[0]["content"] == "最终答案"
+
+
+@respx.mock
+async def test_ask_falls_back_to_reasoning_when_truncated(api: httpx.AsyncClient, pdf_bytes: bytes):
+    """If the model exhausts max_tokens on thinking only, surface the chain-of-thought
+    instead of throwing an opaque error."""
+    await _configure_ai(api)
+    # Only reasoning comes back; no content ever appears.
+    thinking_chunk = json.dumps(
+        {"choices": [{"delta": {"reasoning": "思考到一半"}, "finish_reason": "length"}]}
+    )
+    usage_chunk = json.dumps({"choices": [], "usage": {"completion_tokens": 3000}})
+    body = f"data: {thinking_chunk}\n\ndata: {usage_chunk}\n\ndata: [DONE]\n\n"
+    respx.post(AI_URL).mock(return_value=httpx.Response(200, text=body))
+    document = await _ready_document(api, pdf_bytes)
+
+    events = await _collect_sse(
+        api, f"/api/documents/{document['id']}/assistant/ask", {"question": "问题"}
+    )
+    assert events[-1]["type"] == "done"
+    # The reasoning is now embedded as a fallback explanation, so the answer
+    # is never an empty "（AI 未返回内容）".
+    assert "思考到一半" in events[-1]["content"]
 
 
 @pytest.mark.parametrize("payload", [{"question": ""}, {"question": "x", "top_k": 0}, {}])

@@ -119,7 +119,7 @@ async def _ai_definitions(word: str, context: str, target_lang: str) -> list[Def
     )
     try:
         raw = await ai.complete(
-            [{"role": "user", "content": prompt}], temperature=0.2, max_tokens=800
+            [{"role": "user", "content": prompt}], temperature=0.2, max_tokens=2000
         )
     except TranslationError as exc:
         logger.info("AI 释义失败 %s: %s", word, exc)

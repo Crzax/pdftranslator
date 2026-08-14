@@ -101,6 +101,7 @@ docker compose down              # 加 -v 连数据卷一起删
 | Markdown 渲染 | `frontend/src/features/assistant/Markdown.tsx` |
 | 回答复制按钮 | `frontend/src/features/assistant/CopyButton.tsx` |
 | 助手面板与流式渲染 | `frontend/src/features/assistant/AssistantPanel.tsx` |
+| 全局渲染错误兜底 | `frontend/src/ErrorBoundary.tsx` |
 | 接口调用、SSE 解析 | `frontend/src/api/client.ts` |
 | 配色、布局、主题 | `frontend/src/styles/app.css` |
 

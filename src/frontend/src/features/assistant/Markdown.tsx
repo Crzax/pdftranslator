@@ -341,8 +341,11 @@ function renderBlocks(source: string): ReactNode[] {
 
 // Order matters: inline math and code first so their contents are never
 // re-parsed, then the longer bold markers before the single-character italic
-// ones. `\(...\)` is the LaTeX inline delimiter; its body is opaque.
-const INLINE = /(\\\((?:\\.|[^\\])*?\\\))|(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(\[[^\]]+\]\([^)]+\))/g
+// ones. `\(...\)` and `$...$` are the LaTeX inline delimiters; their bodies
+// are opaque to the rest of the parser. The lookarounds on `$...$` keep
+// `$100` (currency) from being mis-read as a 4-character formula.
+const INLINE =
+  /(\\\((?:\\.|[^\\])*?\\\))|(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(\[[^\]]+\]\([^)]+\))|(?<![$\d])\$([^$\n]+?)\$(?!\d)/g
 
 function renderInline(text: string): ReactNode[] {
   const out: ReactNode[] = []
@@ -369,6 +372,8 @@ function renderInline(text: string): ReactNode[] {
       out.push(<strong key={key++}>{renderInline(token.slice(2, -2))}</strong>)
     } else if (token.startsWith('*')) {
       out.push(<em key={key++}>{renderInline(token.slice(1, -1))}</em>)
+    } else if (token.startsWith('$')) {
+      out.push(renderMath(token.slice(1, -1), false, key++))
     } else {
       // Links are rendered as plain text: assistant answers are grounded in the
       // document, so any URL a model invents is not worth making clickable.

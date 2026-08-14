@@ -196,6 +196,28 @@ async def _add_users_columns(conn) -> None:
     )
 
 
+async def _add_chat_reasoning_column(conn) -> None:
+    """Backfill `chat_messages.reasoning` (added after launch).
+
+    Keeps a reasoning model's chain-of-thought separate from the answer, so the
+    frontend can re-render a collapsed thinking block after a history reload
+    instead of losing it when the message is persisted.
+    """
+    tables = {
+        row[0]
+        for row in await conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))
+    }
+    if "chat_messages" not in tables:
+        return  # fresh DB: create_all builds the full schema below.
+    cols = await _columns(conn, "chat_messages")
+    if "reasoning" not in cols:
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN reasoning TEXT DEFAULT ''"))
+    if "image" not in cols:
+        # Persisted image attached to a user turn (base64 data URL), so the
+        # question bubble keeps showing the picture after a history reload.
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN image TEXT DEFAULT ''"))
+
+
 async def init_db() -> None:
     """Create tables on first run. Enable WAL so reads never block the writer."""
     async with engine.begin() as conn:
@@ -204,6 +226,7 @@ async def init_db() -> None:
         await _migrate_legacy(conn)
         await _drop_stored_name_unique(conn)
         await _add_users_columns(conn)
+        await _add_chat_reasoning_column(conn)
         await conn.run_sync(Base.metadata.create_all)
 
 

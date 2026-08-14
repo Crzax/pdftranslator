@@ -716,6 +716,57 @@ blockquote {
   justify-content: flex-end;
   margin-top: 4px;
 }
+.assistant__reasoning {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  background: var(--surface-2);
+}
+.assistant__reasoning[open] { padding-bottom: 8px; }
+.assistant__reasoning summary {
+  cursor: pointer;
+  padding: 6px 0;
+  color: var(--text-muted);
+  user-select: none;
+}
+.assistant__reasoning[data-thinking='open'] summary {
+  color: var(--accent);
+  font-weight: 500;
+}
+.assistant__reasoning summary::marker { color: var(--text-muted); }
+.assistant__reasoning-body {
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+  color: var(--text-muted);
+  padding: 0;
+}
+
+/* Top-level render-crash fallback. */
+.crash-screen {
+  max-width: 640px;
+  margin: 80px auto;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  text-align: center;
+}
+.crash-screen h1 { margin-bottom: 8px; font-size: 18px; }
+.crash-screen__message { color: var(--danger); word-break: break-word; }
+.crash-screen__stack { text-align: left; margin-top: 16px; font-size: 12px; }
+.crash-screen__stack summary { cursor: pointer; color: var(--text-muted); }
+.crash-screen__stack pre {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 8px;
+  background: var(--surface-2);
+  border-radius: 6px;
+}
+.crash-screen button { margin-top: 16px; padding: 6px 16px; }
 .assistant__copy {
   padding: 0 6px;
   border: 1px solid var(--border);
@@ -738,11 +789,66 @@ blockquote {
    User messages keep pre-wrap, since their line breaks are meaningful. */
 .assistant__message-body--md { white-space: normal; }
 .assistant__message--user .assistant__message-body { background: var(--accent-soft); }
+.assistant__message-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.assistant__message--user .assistant__message-images { justify-content: flex-end; }
+.assistant__message-image {
+  max-width: 220px;
+  max-height: 180px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
 .assistant__citations { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 
 .assistant__composer { padding: 12px 16px; border-top: 1px solid var(--border); }
 .assistant__composer textarea { width: 100%; resize: vertical; }
-.assistant__composer-actions { display: flex; gap: 8px; margin-top: 8px; }
+.assistant__composer-actions { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+.assistant__pick {
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.assistant__pick:hover { border-color: var(--accent); }
+.assistant__pick input { display: none; }
+.assistant__image-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.assistant__image {
+  position: relative;
+  display: inline-block;
+}
+.assistant__image img {
+  display: block;
+  max-height: 120px;
+  max-width: 220px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.assistant__image button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  line-height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.assistant__image button:hover { color: var(--danger); border-color: var(--danger); }
 .assistant__error {
   display: flex;
   align-items: center;

@@ -133,7 +133,7 @@ async def build_summary(
                 {"role": "user", "content": f"文献标题：{document.title}\n\n{excerpt}"},
             ],
             temperature=0.3,
-            max_tokens=2000,
+            max_tokens=6000,
         )
     except TranslationError as exc:
         raise AssistantError(str(exc)) from exc
@@ -176,16 +176,19 @@ async def build_summary_stream(
         raise AssistantError("文档尚未解析出正文，无法生成摘要")
 
     excerpt = _source_excerpt(passages)
-    messages = [
+    messages: list[dict[str, object]] = [
         {"role": "system", "content": _SUMMARY_PROMPT},
         {"role": "user", "content": f"文献标题：{document.title}\n\n{excerpt}"},
     ]
 
     chunks: list[str] = []
     try:
-        async for delta in ai.stream(messages, temperature=0.3, max_tokens=2000):
-            chunks.append(delta)
-            yield {"type": "delta", "text": delta}
+        async for _reasoning, content in ai.stream(messages, temperature=0.3, max_tokens=6000):
+            if content:
+                chunks.append(content)
+                yield {"type": "delta", "text": content}
+            # Summaries don't surface the model's chain-of-thought even when it
+            # exists; reasoning would just be noisy for an auto-generated summary.
     except TranslationError as exc:
         raise AssistantError(str(exc)) from exc
 
@@ -221,7 +224,7 @@ def _format_passages(scored) -> str:
     return "\n\n".join(blocks)
 
 
-async def _history(session: AsyncSession, document_id: int) -> list[dict[str, str]]:
+async def _history(session: AsyncSession, document_id: int) -> list[dict[str, object]]:
     rows = list(
         (
             await session.scalars(
@@ -235,8 +238,24 @@ async def _history(session: AsyncSession, document_id: int) -> list[dict[str, st
     return [{"role": m.role, "content": m.content} for m in reversed(rows)]
 
 
+def _decode_images(raw: str) -> list[str]:
+    """Rehydrate stored images. New rows store a JSON array; legacy rows stored
+    a single base64 data URL. Both yield a list."""
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except json.JSONDecodeError:
+        return [raw]
+
+
 async def ask(
-    session: AsyncSession, document: Document, question: str, top_k: int = 6
+    session: AsyncSession,
+    document: Document,
+    question: str,
+    top_k: int = 6,
+    images: list[str] | None = None,
 ) -> AsyncIterator[dict[str, object]]:
     """Answer a question about a document, streaming the reply.
 
@@ -274,22 +293,48 @@ async def ask(
     context_parts.append(f"【相关段落】\n{_format_passages(scored)}")
     context_parts.append(f"【用户问题】\n{question}")
 
-    messages = [
+    # With images, the final user turn carries the vision content as an OpenAI
+    # multimodal array; the grounded context stays a plain-text part. A model
+    # without vision rejects this, and its error propagates verbatim so the UI
+    # can tell the user to switch to a vision-capable model.
+    images = images or []
+    user_content: str | list[dict[str, object]] = "\n\n".join(context_parts)
+    if images:
+        user_content = [
+            {"type": "text", "text": "\n\n".join(context_parts)},
+            *({"type": "image_url", "image_url": {"url": u}} for u in images),
+        ]
+
+    messages: list[dict[str, object]] = [
         {"role": "system", "content": _ANSWER_SYSTEM},
         *await _history(session, document.id),
-        {"role": "user", "content": "\n\n".join(context_parts)},
+        {"role": "user", "content": user_content},
     ]
 
-    session.add(ChatMessage(document_id=document.id, role="user", content=question, citations="[]"))
+    session.add(
+        ChatMessage(
+            document_id=document.id,
+            role="user",
+            content=question,
+            image=json.dumps(images, ensure_ascii=False) if images else "",
+            citations="[]",
+        )
+    )
     await session.commit()
 
     yield {"type": "citations", "citations": citations}
 
-    chunks: list[str] = []
+    content_chunks: list[str] = []
+    reasoning_chunks: list[str] = []
     try:
-        async for delta in ai.stream(messages, temperature=0.3, max_tokens=3000):
-            chunks.append(delta)
-            yield {"type": "delta", "text": delta}
+        # 16000 gives a reasoning model room for thinking before the answer.
+        async for reasoning, content in ai.stream(messages, temperature=0.3, max_tokens=16000):
+            if reasoning:
+                reasoning_chunks.append(reasoning)
+                yield {"type": "reasoning", "text": reasoning}
+            if content:
+                content_chunks.append(content)
+                yield {"type": "delta", "text": content}
     except TranslationError as exc:
         # Persist the failure so the transcript explains the gap.
         session.add(
@@ -304,12 +349,24 @@ async def ask(
         yield {"type": "error", "message": str(exc)}
         return
 
-    answer = "".join(chunks).strip() or "（AI 未返回内容）"
+    answer = "".join(content_chunks).strip()
+    thinking = "".join(reasoning_chunks).strip()
+    if not answer:
+        # If a reasoning model exhausted max_tokens mid-thinking, surface what
+        # it produced so the user can at least see the chain-of-thought rather
+        # than a dead "（AI 未返回内容）". The UI hides it inside a collapsed box.
+        if thinking:
+            answer = f"（模型输出被截断，以下是思考过程：\n{thinking}\n）"
+        else:
+            raise AssistantError(
+                "AI 未返回内容：模型输出可能被 token 上限截断，或当前模型不支持此请求"
+            )
     session.add(
         ChatMessage(
             document_id=document.id,
             role="assistant",
             content=answer,
+            reasoning=thinking,
             citations=json.dumps(citations, ensure_ascii=False),
         )
     )
@@ -338,6 +395,8 @@ async def list_history(session: AsyncSession, document_id: int) -> list[dict[str
                 "id": message.id,
                 "role": message.role,
                 "content": message.content,
+                "reasoning": message.reasoning or "",
+                "images": _decode_images(message.image or ""),
                 "citations": citations,
                 "created_at": message.created_at,
             }

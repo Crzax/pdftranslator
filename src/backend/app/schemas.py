@@ -186,12 +186,20 @@ class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=4_000)
     # Number of retrieved paragraphs to ground the answer on.
     top_k: int = Field(default=6, ge=1, le=20)
+    # Optional images as base64 data URLs, sent to a vision-capable model.
+    # Pure-text models reject them; the upstream error is surfaced as-is so the
+    # user knows to switch models. `images` is the current field; `image` keeps
+    # backwards compatibility with older clients that sent a single image.
+    images: list[str] = Field(default_factory=list, max_length=10)
+    image: str | None = Field(default=None, max_length=15_000_000)
 
 
 class ChatMessageOut(ORMModel):
     id: int
     role: str
     content: str
+    reasoning: str = ""
+    images: list[str] = []
     citations: list[CitationOut]
     created_at: datetime
 

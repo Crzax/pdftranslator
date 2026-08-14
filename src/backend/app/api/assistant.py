@@ -98,7 +98,11 @@ async def ask(
 
     async def event_stream():
         try:
-            async for event in assistant.ask(session, document, payload.question, payload.top_k):
+            # `images` is the current field; a legacy single `image` still works.
+            images = payload.images or ([payload.image] if payload.image else [])
+            async for event in assistant.ask(
+                session, document, payload.question, payload.top_k, images
+            ):
                 yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
         except assistant.AssistantError as exc:
             error = {"type": "error", "message": str(exc)}

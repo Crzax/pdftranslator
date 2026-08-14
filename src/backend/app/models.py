@@ -324,6 +324,12 @@ class ChatMessage(Base):
     )
     role: Mapped[str] = mapped_column(String(16))  # "user" | "assistant"
     content: Mapped[str] = mapped_column(Text)
+    # A reasoning model's chain-of-thought, kept separate from the answer so the
+    # UI can re-render a collapsed thinking block after a history reload.
+    reasoning: Mapped[str] = mapped_column(Text, default="")
+    # Optional image (base64 data URL) attached to a user turn. Assistant turns
+    # never carry images; the column is left empty for them.
+    image: Mapped[str] = mapped_column(Text, default="")
     # JSON string: page/block references backing the answer.
     citations: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

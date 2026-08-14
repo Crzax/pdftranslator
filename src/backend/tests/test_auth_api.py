@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 import respx
@@ -173,9 +175,11 @@ async def test_custom_headers_are_sent_and_bearer_can_be_omitted(api: httpx.Asyn
             "ai_extra_headers": "X-Trace-ID: abc\nX-UIN: crzaxchen|X-Token: tok123",
         },
     )
-    route = respx.post(LUBAN_URL).mock(
-        return_value=httpx.Response(200, json={"choices": [{"message": {"content": "译文"}}]})
+    # The AI engine now streams; return an SSE body so the request succeeds.
+    stream = (
+        f"data: {json.dumps({'choices': [{'delta': {'content': '译文'}}]})}\n\ndata: [DONE]\n\n"
     )
+    route = respx.post(LUBAN_URL).mock(return_value=httpx.Response(200, text=stream))
 
     body = (await api.post("/api/translate", json={"text": "hello", "engine": "ai"})).json()
     assert body["translated_text"] == "译文"

@@ -99,7 +99,7 @@ class AIClient:
 
     async def complete(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, object]],
         *,
         model: str | None = None,
         temperature: float = 0.2,
@@ -136,14 +136,25 @@ class AIClient:
 
     async def stream(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, object]],
         *,
         model: str | None = None,
         temperature: float = 0.3,
         max_tokens: int = 4096,
         timeout: float = 300.0,
-    ) -> AsyncIterator[str]:
-        """Yield content deltas from a streaming request."""
+        extra: dict[str, object] | None = None,
+    ) -> AsyncIterator[tuple[str, str]]:
+        """Yield `(reasoning, content)` deltas from a streaming request.
+
+        Reasoning models (Qwen3, DeepSeek-R1, OpenAI o-series) split the
+        stream into a chain-of-thought part and the final answer; vLLM/SGLang
+        and OpenAI itself disagree on which field carries the thinking
+        (`reasoning`, `reasoning_content`, …), so we normalise all of them
+        to a single `(reasoning, content)` tuple for the caller.
+
+        `extra` is merged into the request body (e.g. `chat_template_kwargs`
+        to disable thinking on gateways that support it).
+        """
         self._require_config()
         payload = {
             "model": model or self._config.ai_model,
@@ -151,6 +162,7 @@ class AIClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
+            **(extra or {}),
         }
         try:
             async with self._client.stream(
@@ -172,18 +184,31 @@ class AIClient:
                             break
                         continue
                     delta = self._parse_delta(chunk)
-                    if delta:
+                    if delta != ("", ""):
                         yield delta
         except httpx.HTTPError as exc:
             raise TranslationError(f"AI 流式请求失败：{exc}") from exc
 
     @staticmethod
-    def _parse_delta(chunk: str) -> str:
+    def _parse_delta(chunk: str) -> tuple[str, str]:
+        """Return `(reasoning, content)` deltas from one OpenAI chunk.
+
+        Different inference stacks pick different field names for the thinking
+        stream (`reasoning`, `reasoning_content`); we accept either so the
+        UI sees a normalised pair regardless of backend.
+        """
         try:
             data = json.loads(chunk)
-            return data["choices"][0].get("delta", {}).get("content") or ""
+            delta = data["choices"][0].get("delta", {})
         except (json.JSONDecodeError, KeyError, IndexError):
-            return ""
+            return ("", "")
+        content = delta.get("content") or ""
+        if content:
+            return ("", content)
+        # Reasoning field name varies: vLLM/SGLang/Qwen → `reasoning`;
+        # OpenAI o-series / DeepSeek-R1 → `reasoning_content`.
+        reasoning = delta.get("reasoning") or delta.get("reasoning_content") or ""
+        return (reasoning, "")
 
     @staticmethod
     def _error_detail(response: httpx.Response) -> str:
@@ -239,14 +264,9 @@ class AIEngine(TranslationEngine):
 
         system = _TRANSLATE_SYSTEM.format(lang=language_name(target_lang))
         numbered = "\n\n".join(f"<<<{i + 1}>>>\n{t}" for i, t in enumerate(texts))
-        raw = await self._ai.complete(
-            [
-                {"role": "system", "content": system},
-                {"role": "user", "content": numbered},
-            ],
-            model=get_user_config().ai_translate_model,
-            temperature=0.2,
-            max_tokens=min(8192, 400 + sum(len(t) for t in texts)),
+        raw = await self._stream_translate(
+            [{"role": "system", "content": system}, {"role": "user", "content": numbered}],
+            max_tokens=self._translate_token_budget(sum(len(t) for t in texts)),
         )
         parsed = self._split_markers(raw, len(texts))
 
@@ -270,12 +290,51 @@ class AIEngine(TranslationEngine):
             f"你是专业的学术文献翻译引擎。将用户提供的内容翻译为{language_name(target_lang)}，"
             "忠实原意，保留术语、公式与引用编号，只输出译文本身。"
         )
-        return await self._ai.complete(
+        return await self._stream_translate(
             [{"role": "system", "content": system}, {"role": "user", "content": text}],
-            model=get_user_config().ai_translate_model,
-            temperature=0.2,
-            max_tokens=min(8192, 400 + len(text) * 2),
+            max_tokens=self._translate_token_budget(len(text)),
         )
+
+    @staticmethod
+    def _translate_token_budget(char_count: int) -> int:
+        """Reasoning models burn tokens on thinking; floor the budget so the
+        translation still has room to be emitted."""
+        return min(16384, max(8000, 400 + char_count * 2))
+
+    async def _stream_translate(self, messages: list[dict[str, object]], *, max_tokens: int) -> str:
+        """Stream a translation; only `content` is trusted, `reasoning` is
+        thinking not a translation, so an empty answer fails loudly."""
+        parts: list[str] = []
+        try:
+            async for _reasoning, content in self._ai.stream(
+                messages,
+                model=get_user_config().ai_translate_model,
+                temperature=0.2,
+                max_tokens=max_tokens,
+                # Skip chain-of-thought so the answer lands in `content`.
+                extra={"chat_template_kwargs": {"enable_thinking": False}},
+            ):
+                if content:
+                    parts.append(content)
+        except TranslationError as exc:
+            # A gateway without `chat_template_kwargs` rejects it with 400.
+            if "400" in str(exc):
+                async for _reasoning, content in self._ai.stream(
+                    messages,
+                    model=get_user_config().ai_translate_model,
+                    temperature=0.2,
+                    max_tokens=max_tokens,
+                ):
+                    if content:
+                        parts.append(content)
+            else:
+                raise
+        answer = "".join(parts).strip()
+        if not answer:
+            raise TranslationError(
+                "AI 翻译未返回内容：模型可能在思考中耗尽了 token 上限，或该模型不支持翻译"
+            )
+        return answer
 
     @staticmethod
     def _split_markers(raw: str, expected: int) -> list[str]:

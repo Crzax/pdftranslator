@@ -19,8 +19,16 @@ interface AssistantPanelProps {
 }
 
 interface StreamingAnswer {
+  /** The model's chain-of-thought (Qwen3 / DeepSeek-R1 / o-series). */
+  reasoning: string
+  /** The final answer the user reads. */
   content: string
   citations: Citation[]
+  /**
+   * `true` while the answer is still streaming — used to keep the reasoning
+   * block open so the user can watch progress, and collapse it on `done`.
+   */
+  thinking: boolean
 }
 
 const QUICK_PROMPTS = [
@@ -30,16 +38,32 @@ const QUICK_PROMPTS = [
   '有哪些局限或未解决的问题？',
 ]
 
+/** Read an image file into a base64 data URL so it can ride the ask request. */
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('图片读取失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
 export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProps) {
   const [summary, setSummary] = useState<string>('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [history, setHistory] = useState<ChatMessage[]>([])
   const [question, setQuestion] = useState('')
+  // Images (base64 data URLs) attached to the next question (pasted or picked).
+  const [images, setImages] = useState<string[]>([])
   const [streaming, setStreaming] = useState<StreamingAnswer | null>(null)
   // The question that was just sent. It is shown immediately (instead of
   // waiting for the whole answer), so the user sees what they asked while the
   // reply streams in. Cleared once `done` reloads the authoritative history.
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null)
+  // The images attached to the just-sent question. Kept until the server
+  // re-loads history (with the images persisted) so the user bubble shows them
+  // right away instead of waiting for the round-trip.
+  const [pendingImages, setPendingImages] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController>()
   const logRef = useRef<HTMLDivElement>(null)
@@ -121,14 +145,21 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
 
   async function ask(text: string) {
     const trimmed = text.trim()
-    if (!trimmed || streaming) return
+    // A bare image without text is not allowed — the model needs a prompt.
+    if ((!trimmed && images.length === 0) || streaming) return
 
     setQuestion('')
     setError(null)
     // Show the question right away; the answer streams in beneath it. Without
     // this the user's own words would only appear once `done` reloaded history.
-    setPendingQuestion(trimmed)
-    setStreaming({ content: '', citations: [] })
+    const displayText = trimmed || '（附图片）'
+    const sentImages = images
+    setPendingQuestion(displayText)
+    setPendingImages(sentImages)
+    // Clear the composer previews immediately; the user bubble shows them via
+    // `pendingImages` until history reloads.
+    setImages([])
+    setStreaming({ reasoning: '', content: '', citations: [], thinking: true })
     abortRef.current = new AbortController()
 
     try {
@@ -138,17 +169,33 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
         (event) => {
           switch (event.type) {
             case 'citations':
-              setStreaming((prev) => ({ content: prev?.content ?? '', citations: event.citations }))
+              setStreaming((prev) => ({
+                reasoning: prev?.reasoning ?? '',
+                content: prev?.content ?? '',
+                citations: event.citations,
+                thinking: prev?.thinking ?? true,
+              }))
+              break
+            case 'reasoning':
+              setStreaming((prev) => ({
+                reasoning: (prev?.reasoning ?? '') + event.text,
+                content: prev?.content ?? '',
+                citations: prev?.citations ?? [],
+                thinking: true,
+              }))
               break
             case 'delta':
               setStreaming((prev) => ({
+                reasoning: prev?.reasoning ?? '',
                 content: (prev?.content ?? '') + event.text,
                 citations: prev?.citations ?? [],
+                thinking: true,
               }))
               break
             case 'done':
               setStreaming(null)
               setPendingQuestion(null)
+              setPendingImages([])
               // Reload from the server so ids and timestamps are authoritative.
               void api.getChatHistory(documentId).then(setHistory)
               break
@@ -156,10 +203,11 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
               setError(event.message)
               setStreaming(null)
               setPendingQuestion(null)
+              setPendingImages([])
               break
           }
         },
-        { signal: abortRef.current.signal },
+        { signal: abortRef.current.signal, images: sentImages },
       )
     } catch (cause) {
       if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
@@ -167,6 +215,18 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
       }
       setStreaming(null)
       setPendingQuestion(null)
+      setPendingImages([])
+    }
+  }
+
+  /** Attach an image file (from paste or the picker), appending to the list. */
+  async function attachImage(file: File | undefined | null) {
+    if (!file || !file.type.startsWith('image/')) return
+    try {
+      const dataUrl = await fileToDataUrl(file)
+      setImages((prev) => (prev.length >= 10 ? prev : [...prev, dataUrl]))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '图片读取失败')
     }
   }
 
@@ -227,6 +287,8 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
             key={message.id}
             role={message.role}
             content={message.content}
+            reasoning={message.reasoning || undefined}
+            images={message.images || undefined}
             citations={message.citations}
             onJumpToBlock={onJumpToBlock}
             ref={message.role === 'user' && index === history.length - 1 ? lastUserMessageRef : undefined}
@@ -237,6 +299,7 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
           <Message
             role="user"
             content={pendingQuestion}
+            images={pendingImages.length > 0 ? pendingImages : undefined}
             citations={[]}
             onJumpToBlock={onJumpToBlock}
             ref={lastUserMessageRef}
@@ -247,6 +310,8 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
           <Message
             role="assistant"
             content={streaming.content || '思考中…'}
+            reasoning={streaming.reasoning || undefined}
+            thinking={streaming.thinking}
             citations={streaming.citations}
             onJumpToBlock={onJumpToBlock}
             copyable={Boolean(streaming.content)}
@@ -270,11 +335,37 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
           void ask(question)
         }}
       >
+        {images.length > 0 && (
+          <div className="assistant__image-list">
+            {images.map((src, i) => (
+              <div className="assistant__image" key={i}>
+                <img src={src} alt={`待提问图片 ${i + 1}`} />
+                <button
+                  type="button"
+                  onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))}
+                  title="移除图片"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         <textarea
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
-          placeholder="针对这篇文档提问，Enter 发送，Shift+Enter 换行"
+          placeholder="针对这篇文档提问，Enter 发送，Shift+Enter 换行；可直接粘贴图片"
           rows={2}
+          onPaste={(event) => {
+            // Pasting an image auto-attaches it instead of dropping it on the floor.
+            const item = Array.from(event.clipboardData.items).find((i) =>
+              i.type.startsWith('image/'),
+            )
+            if (item) {
+              event.preventDefault()
+              void attachImage(item.getAsFile())
+            }
+          }}
           onKeyDown={(event) => {
             // `isComposing` is true while the IME is confirming a candidate:
             // that Enter should commit the字, not send the message.
@@ -286,7 +377,18 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
           }}
         />
         <div className="assistant__composer-actions">
-          <button type="submit" disabled={!question.trim() || Boolean(streaming)}>
+          <label className="assistant__pick" title="添加图片">
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(event) => void attachImage(event.target.files?.[0])}
+            />
+            🖼️
+          </label>
+          <button
+            type="submit"
+            disabled={(!question.trim() && images.length === 0) || Boolean(streaming)}
+          >
             发送
           </button>
           {streaming && (
@@ -308,6 +410,9 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
 function Message({
   role,
   content,
+  reasoning,
+  images,
+  thinking = false,
   citations,
   onJumpToBlock,
   copyable = true,
@@ -315,6 +420,16 @@ function Message({
 }: {
   role: 'user' | 'assistant'
   content: string
+  /** Optional chain-of-thought (Qwen3 / DeepSeek-R1 / o-series). */
+  reasoning?: string
+  /** Images attached to a user question (base64 data URLs). */
+  images?: string[]
+  /**
+   * `true` while the answer is still streaming: the reasoning block stays open
+   * so the user watches progress. Once `false` (history reload after `done`)
+   * the block auto-collapses and the user sees only the final answer.
+   */
+  thinking?: boolean
   citations: Citation[]
   onJumpToBlock: (blockId: number, page: number) => void
   /** Assistant messages get a copy button; suppressed while the reply is still empty. */
@@ -324,6 +439,26 @@ function Message({
   return (
     <div ref={ref} className={`assistant__message assistant__message--${role}`}>
       <div className="assistant__message-role">{role === 'user' ? '我' : 'AI'}</div>
+      {role === 'assistant' && reasoning ? (
+        // `open` while streaming (the user wants to see progress), closed after
+        // the message lands in history. The native <details> keeps state
+        // across re-renders, so the user can manually re-expand at any time.
+        <details
+          className="assistant__reasoning"
+          open={thinking}
+          data-thinking={thinking ? 'open' : 'closed'}
+        >
+          <summary>思考过程{thinking ? '（生成中…）' : ''}</summary>
+          <div className="assistant__reasoning-body">{reasoning}</div>
+        </details>
+      ) : null}
+      {images && images.length > 0 && (
+        <div className="assistant__message-images">
+          {images.map((src, i) => (
+            <img key={i} className="assistant__message-image" src={src} alt="提问图片" />
+          ))}
+        </div>
+      )}
       {role === 'assistant' ? (
         <Markdown className="assistant__message-body assistant__message-body--md">{content}</Markdown>
       ) : (

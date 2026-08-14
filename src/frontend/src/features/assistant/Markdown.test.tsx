@@ -281,4 +281,18 @@ describe('Markdown math', () => {
     const root = renderMarkdown('**注意 `foo()` 的返回值**')
     expect(root.querySelector('strong > code.md-code')).toHaveTextContent('foo()')
   })
+
+  it('renders dollar-delimited inline math (e.g. $\\pi_\\theta$)', () => {
+    const root = renderMarkdown('策略梯度 $\\pi_\\theta$ 的形式')
+    const math = root.querySelector('.md-math .katex')
+    expect(math).not.toBeNull()
+    expect(root.textContent).not.toContain('$')
+  })
+
+  it('does not treat currency like $100 as inline math', () => {
+    // Lookaround guards against the obvious misread: "$100" stays text.
+    const root = renderMarkdown('价格 $100 与 $5 美元')
+    expect(root.querySelector('.katex')).toBeNull()
+    expect(root.textContent).toContain('100')
+  })
 })

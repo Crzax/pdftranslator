@@ -189,7 +189,7 @@ describe('askAssistant streaming', () => {
     await api.askAssistant(3, '核心方法是什么', () => {}, { topK: 10 })
     const [url, init] = fetchMock.mock.calls[0]!
     expect(url).toBe('/api/documents/3/assistant/ask')
-    expect(JSON.parse(init.body)).toEqual({ question: '核心方法是什么', top_k: 10 })
+    expect(JSON.parse(init.body)).toEqual({ question: '核心方法是什么', top_k: 10, images: [] })
   })
 })
 

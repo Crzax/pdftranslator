@@ -6,6 +6,7 @@ the real services are marked `live` and deselected by default.
 
 from __future__ import annotations
 
+import json
 import time
 
 import httpx
@@ -28,6 +29,18 @@ async def client():
 
 
 # --- helpers ---------------------------------------------------------------
+
+
+def test_translate_token_budget_has_a_high_floor_for_short_text():
+    """A short paragraph must still get a generous budget: a reasoning model
+    burns thousands of tokens on thinking, and a too-small max_tokens cuts it
+    off before any `content` is emitted."""
+    from app.translation.ai import AIEngine
+
+    assert AIEngine._translate_token_budget(10) == 8000  # short → floor
+    assert AIEngine._translate_token_budget(500) == 8000  # still under floor
+    assert AIEngine._translate_token_budget(6000) == 12400  # grows with length
+    assert AIEngine._translate_token_budget(20000) == 16384  # capped
 
 
 def test_split_long_text_keeps_short_text_intact():
@@ -54,6 +67,41 @@ def test_cache_key_is_sensitive_to_every_field():
     assert base != cache_key("hi", "bing", "en", "zh-CN")
     assert base != cache_key("hi", "google", "en", "ja")
     assert base != cache_key("ho", "google", "en", "zh-CN")
+
+
+# --- reasoning-model delta parsing -------------------------------------------
+
+
+def test_parse_delta_prefers_content():
+    """A normal model puts the answer in `content`; reasoning stays empty."""
+    from app.translation.ai import AIClient
+
+    chunk = '{"choices": [{"delta": {"content": "答案", "reasoning": "思考"}}]}'
+    assert AIClient._parse_delta(chunk) == ("", "答案")
+
+
+def test_parse_delta_returns_reasoning_for_qwen_style_models():
+    """Qwen3 / vLLM put chain-of-thought in `reasoning` before `content`."""
+    from app.translation.ai import AIClient
+
+    chunk = '{"choices": [{"delta": {"reasoning": "第1页 Rule 1"}}]}'
+    assert AIClient._parse_delta(chunk) == ("第1页 Rule 1", "")
+
+
+def test_parse_delta_returns_reasoning_for_openai_deepseek_style_models():
+    """OpenAI o-series / DeepSeek-R1 use `reasoning_content`."""
+    from app.translation.ai import AIClient
+
+    chunk = '{"choices": [{"delta": {"reasoning_content": "thinking"}}]}'
+    assert AIClient._parse_delta(chunk) == ("thinking", "")
+
+
+def test_parse_delta_returns_empty_pair_for_non_standard_chunk():
+    from app.translation.ai import AIClient
+
+    assert AIClient._parse_delta("not json") == ("", "")
+    assert AIClient._parse_delta('{"choices": []}') == ("", "")
+    assert AIClient._parse_delta('{"choices": [{"delta": {}}]}') == ("", "")
 
 
 # --- throttle cooldown ------------------------------------------------------
@@ -357,8 +405,13 @@ def ai_configured():
     user_config._current.set(None)
 
 
-def _ai_response(content: str):
-    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+def _ai_stream(content: str):
+    """A streaming (SSE) completion body, which the AI engine now uses."""
+    lines = [
+        f"data: {json.dumps({'choices': [{'delta': {'content': content}}]})}\n\n",
+        "data: [DONE]\n\n",
+    ]
+    return httpx.Response(200, text="".join(lines))
 
 
 @respx.mock
@@ -366,7 +419,7 @@ async def test_ai_translates_each_paragraph_in_its_own_request(client, ai_config
     """Cross-paragraph batching via `<<<n>>>` markers is unsafe: the model can
     return all markers but shuffle the content between them, and there is no
     way to detect that. One paragraph per request is the only guarantee."""
-    route = respx.post(AI_URL).mock(return_value=_ai_response("单段译文"))
+    route = respx.post(AI_URL).mock(return_value=_ai_stream("单段译文"))
     result = await AIEngine(client).translate(["First para.", "Second para."], "en", "zh-CN")
     assert result == ["单段译文", "单段译文"]
     assert route.call_count == 2  # one request per paragraph
@@ -377,8 +430,8 @@ async def test_ai_marker_batch_recovers_missing_markers(client, ai_configured):
     """The marker path is still used for long-paragraph chunks; a missing
     marker must trigger a single retry for that chunk, not a silent loss."""
     responses = [
-        _ai_response("<<<1>>>\n第一块\n\n<<<3>>>\n第三块"),  # <<<2>>> missing
-        _ai_response("第二块"),
+        _ai_stream("<<<1>>>\n第一块\n\n<<<3>>>\n第三块"),  # <<<2>>> missing
+        _ai_stream("第二块"),
     ]
     respx.post(AI_URL).mock(side_effect=responses)
     engine = AIEngine(client)
@@ -389,16 +442,58 @@ async def test_ai_marker_batch_recovers_missing_markers(client, ai_configured):
 
 @respx.mock
 async def test_ai_ignores_reasoning_content(client, ai_configured):
-    """Reasoning models return a scratchpad alongside the answer; only take content."""
+    """Reasoning models stream a scratchpad in `reasoning`; only content counts.
+    The translation must not contain the chain-of-thought."""
     respx.post(AI_URL).mock(
         return_value=httpx.Response(
             200,
-            json={
-                "choices": [{"message": {"content": "译文", "reasoning_content": "让我想想..."}}]
-            },
+            text=f"data: {json.dumps({'choices': [{'delta': {'reasoning': '让我想想...'}}]})}\n\n"
+            f"data: {json.dumps({'choices': [{'delta': {'content': '译文'}}]})}\n\n"
+            "data: [DONE]\n\n",
         )
     )
     assert await AIEngine(client).translate_one("text", "en", "zh-CN") == "译文"
+
+
+@respx.mock
+async def test_ai_translate_rejects_reasoning_only_output(client, ai_configured):
+    """A model that only streams `reasoning` (no `content`) has no translation
+    to return. The scratchpad must not be surfaced as a translation — report a
+    clear failure instead of silently returning the analysis."""
+    respx.post(AI_URL).mock(
+        return_value=httpx.Response(
+            200,
+            text=f"data: {json.dumps({'choices': [{'delta': {'reasoning': '分析过程'}}]})}\n\n"
+            f"data: {json.dumps({'choices': [{'delta': {'reasoning': '继续分析'}}]})}\n\n"
+            "data: [DONE]\n\n",
+        )
+    )
+    with pytest.raises(TranslationError, match="未返回内容"):
+        await AIEngine(client).translate_one("text", "en", "zh-CN")
+
+
+@respx.mock
+async def test_ai_translate_requests_no_thinking_and_retries_on_400(client, ai_configured):
+    """Translation asks the gateway to skip chain-of-thought so the answer lands
+    in `content`; a gateway that rejects the param (400) must retry without it."""
+    route = respx.post(AI_URL).mock(
+        side_effect=[
+            httpx.Response(400, json={"error": {"message": "unknown param chat_template_kwargs"}}),
+            httpx.Response(
+                200,
+                text=f"data: {json.dumps({'choices': [{'delta': {'content': '译文'}}]})}\n\n"
+                "data: [DONE]\n\n",
+            ),
+        ]
+    )
+    assert await AIEngine(client).translate_one("text", "en", "zh-CN") == "译文"
+
+    # First call carries the disable-thinking kwarg; the retry drops it.
+    first = json.loads(route.calls[0].request.content)
+    second = json.loads(route.calls[1].request.content)
+    assert first["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "chat_template_kwargs" not in second
+    assert route.call_count == 2
 
 
 @respx.mock
@@ -431,7 +526,7 @@ async def test_ai_requires_configuration(client):
 async def test_ai_accepts_a_full_completions_url(client, ai_configured):
     """Users paste either ".../v1" or the full endpoint; both must work."""
     ai_configured.update({"ai_base_url": "https://ai.example.com/v1/chat/completions"})
-    route = respx.post(AI_URL).mock(return_value=_ai_response("好"))
+    route = respx.post(AI_URL).mock(return_value=_ai_stream("好"))
     await AIEngine(client).translate_one("x", "en", "zh-CN")
     assert route.call_count == 1
 

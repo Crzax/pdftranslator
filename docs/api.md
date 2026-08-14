@@ -497,6 +497,10 @@ curl -F "file=@paper.pdf" http://localhost:8080/api/documents
 { "question": "这篇文章的核心贡献是什么？", "top_k": 6 }
 ```
 
+可选 `images` 字段（base64 data URL 数组，如 `["data:image/png;base64,..."]`）携带一或多张图片，随问题一起发给模型（OpenAI 多模态 `image_url` 消息，每张图一个 content part）。需要配置**支持视觉的模型**；纯文本模型会拒绝图片，其报错会作为 `error` 事件透传给前端，提示用户换模型。兼容旧字段 `image`（单张）。
+
+流式事件：推理模型（Qwen3/DeepSeek-R1 等）的思考过程会作为 `reasoning` 事件单独下发，前端用可折叠框展示（生成中展开、结束后收起）；`content` 仍由 `delta` 事件携带，是最终正文。
+
 事件依次为：
 
 ```
