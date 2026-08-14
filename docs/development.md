@@ -99,6 +99,7 @@ docker compose down              # 加 -v 连数据卷一起删
 | 段落对位、坐标、选区逻辑 | `frontend/src/features/reader/lib/alignment.ts` |
 | pdf.js 封装 | `frontend/src/features/reader/lib/pdfjs.ts` |
 | Markdown 渲染 | `frontend/src/features/assistant/Markdown.tsx` |
+| 回答复制按钮 | `frontend/src/features/assistant/CopyButton.tsx` |
 | 助手面板与流式渲染 | `frontend/src/features/assistant/AssistantPanel.tsx` |
 | 接口调用、SSE 解析 | `frontend/src/api/client.ts` |
 | 配色、布局、主题 | `frontend/src/styles/app.css` |

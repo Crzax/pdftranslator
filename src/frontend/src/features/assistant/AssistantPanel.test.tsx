@@ -96,6 +96,32 @@ describe('AssistantPanel composer IME handling', () => {
   })
 })
 
+describe('AssistantPanel copy', () => {
+  it('copies an assistant answer as markdown source', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/assistant/history')) {
+        return Promise.resolve(
+          jsonResponse([
+            { id: 1, role: 'user', content: '问题', citations: [], created_at: '' },
+            { id: 2, role: 'assistant', content: '**答案** \\( x \\)', citations: [], created_at: '' },
+          ]),
+        )
+      }
+      return Promise.resolve(jsonResponse({ summary: '' }))
+    })
+
+    renderPanel()
+    const copy = await waitFor(() => screen.getByRole('button', { name: '复制' }))
+    fireEvent.click(copy)
+
+    // The clipboard gets the raw markdown, not the rendered KaTeX text.
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('**答案** \\( x \\)'))
+  })
+})
+
 describe('AssistantPanel error handling', () => {
   it('shows a dismissible error and clears it without re-entering', async () => {
     // The ask endpoint streams an error frame so the panel surfaces it.

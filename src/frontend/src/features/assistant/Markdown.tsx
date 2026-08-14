@@ -363,9 +363,12 @@ function renderInline(text: string): ReactNode[] {
         </code>,
       )
     } else if (token.startsWith('**') || token.startsWith('__')) {
-      out.push(<strong key={key++}>{token.slice(2, -2)}</strong>)
+      // Recurse into the body: models routinely bold a line that contains math
+      // or code (`**步骤1：计算 \(\nabla_\theta \log \pi_\theta(A)\)**`), and
+      // treating it as raw text printed the delimiters verbatim.
+      out.push(<strong key={key++}>{renderInline(token.slice(2, -2))}</strong>)
     } else if (token.startsWith('*')) {
-      out.push(<em key={key++}>{token.slice(1, -1)}</em>)
+      out.push(<em key={key++}>{renderInline(token.slice(1, -1))}</em>)
     } else {
       // Links are rendered as plain text: assistant answers are grounded in the
       // document, so any URL a model invents is not worth making clickable.

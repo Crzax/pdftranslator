@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from '@/api/client'
 import type { ChatMessage, Citation } from '@/api/types'
 import { useSplitter } from '@/features/reader/hooks/useSplitter'
+import { CopyButton } from './CopyButton'
 import { Markdown } from './Markdown'
 
 interface AssistantPanelProps {
@@ -192,6 +193,7 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
                 强制重建
               </button>
             )}
+            {summary && <CopyButton text={summary} label="复制摘要" />}
           </div>
         </header>
         {summary ? (
@@ -247,6 +249,7 @@ export function AssistantPanel({ documentId, onJumpToBlock }: AssistantPanelProp
             content={streaming.content || '思考中…'}
             citations={streaming.citations}
             onJumpToBlock={onJumpToBlock}
+            copyable={Boolean(streaming.content)}
           />
         )}
       </div>
@@ -307,23 +310,29 @@ function Message({
   content,
   citations,
   onJumpToBlock,
+  copyable = true,
   ref,
 }: {
   role: 'user' | 'assistant'
   content: string
   citations: Citation[]
   onJumpToBlock: (blockId: number, page: number) => void
+  /** Assistant messages get a copy button; suppressed while the reply is still empty. */
+  copyable?: boolean
   ref?: React.Ref<HTMLDivElement>
 }) {
   return (
     <div ref={ref} className={`assistant__message assistant__message--${role}`}>
-      <div className="assistant__message-role">
-        {role === 'user' ? '我' : 'AI'}
-      </div>
+      <div className="assistant__message-role">{role === 'user' ? '我' : 'AI'}</div>
       {role === 'assistant' ? (
         <Markdown className="assistant__message-body assistant__message-body--md">{content}</Markdown>
       ) : (
         <div className="assistant__message-body">{content}</div>
+      )}
+      {role === 'assistant' && copyable && (
+        <div className="assistant__message-footer">
+          <CopyButton text={content} className="assistant__copy" />
+        </div>
       )}
       {role === 'assistant' && citations.length > 0 && (
         <div className="assistant__citations">

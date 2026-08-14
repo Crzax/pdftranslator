@@ -268,4 +268,17 @@ describe('Markdown math', () => {
     expect(root.querySelector('.md-math')).not.toBeNull()
     expect(root.querySelector('strong')).toHaveTextContent('重点')
   })
+
+  it('renders math nested inside a bold span', () => {
+    const root = renderMarkdown('**步骤1：计算 \\(\\nabla_\\theta \\log \\pi_\\theta(A)\\)**')
+    const strong = root.querySelector('strong')
+    expect(strong).not.toBeNull()
+    expect(strong?.querySelector('.md-math .katex')).not.toBeNull()
+    expect(root.textContent).not.toContain('\\(')
+  })
+
+  it('renders code nested inside a bold span', () => {
+    const root = renderMarkdown('**注意 `foo()` 的返回值**')
+    expect(root.querySelector('strong > code.md-code')).toHaveTextContent('foo()')
+  })
 })
