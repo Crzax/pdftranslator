@@ -12,6 +12,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { type Box, lineBoxes, textRects, unionBox } from '../lib/selectionRects'
+
 export interface TextSelection {
   text: string
   /** Viewport coordinates of the selection's bounding box. */
@@ -23,6 +25,8 @@ export interface TextSelection {
    * Page scale is irrelevant: same PDF, same page, same rect.
    */
   pageRect: { x0: number; y0: number; x1: number; y1: number } | null
+  /** One page-normalized box per selected line; empty when off-page. */
+  lineRects: Box[]
 }
 
 // Grace period after release: the browser settles the selection asynchronously.
@@ -75,41 +79,46 @@ export function useTextSelection(
       }
 
       const range = active.getRangeAt(0)
-      const rect = range.getBoundingClientRect()
-      // A collapsed rect means the range is not laid out yet; ignore it rather
-      // than anchoring the popover to the top-left corner.
-      if (!rect.width && !rect.height) return
 
-      // Find the page the selection sits in (each page is data-testid="pdf-page-N")
-      // and normalize the rect so it survives zoom changes. The anchor of a real
-      // drag-selection is almost always a *Text* node, which has no `.closest` —
-      // walking up via parentElement is what keeps the popover from silently
-      // dying on a TypeError.
+      // Geometry must be measured against the page *stack* (canvas + layers),
+      // the same box the overlay draws in. The outer page element is wider (it
+      // spans the pane) and taller (it holds the "第 N 页" label), so
+      // normalizing against it shifts saved highlights up and sideways.
       const anchorElement =
         active.anchorNode instanceof Element
           ? active.anchorNode
           : active.anchorNode?.parentElement ?? null
-      const pageElement = anchorElement?.closest(
-        '[data-testid^="pdf-page-"]'
-      ) as HTMLElement | null
-      const pageRect = pageElement?.getBoundingClientRect()
+      const pageElement = anchorElement?.closest('[data-testid^="pdf-page-"]') ?? null
+      const stack = pageElement?.querySelector('.pdf-page__stack') ?? null
       const pageNumber = pageElement
         ? Number(pageElement.getAttribute('data-testid')?.replace('pdf-page-', '')) || null
         : null
-      const normalized = pageRect
+
+      // The range's own bounding rect includes whole element boxes (the text
+      // layer, `endOfContent`) when an endpoint sits between spans, which can
+      // span the full page. Only the selected glyphs count.
+      const glyphs = textRects(range)
+      const bounds = stack?.getBoundingClientRect()
+      const lines = bounds ? lineBoxes(glyphs, bounds) : []
+      const union = unionBox(lines)
+      const rect = glyphs.length
         ? {
-            x0: (rect.left - pageRect.left) / pageRect.width,
-            y0: (rect.top - pageRect.top) / pageRect.height,
-            x1: (rect.right - pageRect.left) / pageRect.width,
-            y1: (rect.bottom - pageRect.top) / pageRect.height,
+            top: Math.min(...glyphs.map((r) => r.top)),
+            bottom: Math.max(...glyphs.map((r) => r.bottom)),
+            left: Math.min(...glyphs.map((r) => r.left)),
+            right: Math.max(...glyphs.map((r) => r.right)),
           }
-        : null
+        : range.getBoundingClientRect()
+      // A collapsed rect means the range is not laid out yet; ignore it rather
+      // than anchoring the popover to the top-left corner.
+      if (rect.right <= rect.left && rect.bottom <= rect.top) return
 
       setSelection({
         text,
         rect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
         page: pageNumber,
-        pageRect: normalized,
+        pageRect: union ? { x0: union[0], y0: union[1], x1: union[2], y1: union[3] } : null,
+        lineRects: lines,
       })
     }
 

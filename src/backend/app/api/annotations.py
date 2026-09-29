@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +16,9 @@ from app.dependencies import CurrentUser
 from app.models import Document, DocumentAnnotation
 
 router = APIRouter(prefix="/api/documents", tags=["annotations"])
+
+# One selected line: [x0, y0, x1, y1], page-normalized.
+Rect = Annotated[list[float], Field(min_length=4, max_length=4)]
 
 
 class AnnotationIn(BaseModel):
@@ -24,6 +29,7 @@ class AnnotationIn(BaseModel):
     y0: float
     x1: float
     y1: float
+    rects: list[Rect] = Field(default_factory=list, max_length=500)
     text: str = Field(default="", max_length=4_000)
     note: str = Field(default="", max_length=4_000)
 
@@ -37,10 +43,16 @@ class AnnotationOut(BaseModel):
     y0: float
     x1: float
     y1: float
+    rects: list[Rect] = []
     text: str
     note: str
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("rects", mode="before")
+    @classmethod
+    def _parse_rects(cls, value: object) -> object:
+        return json.loads(value or "[]") if isinstance(value, str) else value
 
 
 async def _load_document(session: AsyncSession, document_id: int, user_id: int) -> Document:
@@ -88,6 +100,7 @@ async def create_annotation(
         y0=payload.y0,
         x1=payload.x1,
         y1=payload.y1,
+        rects=json.dumps(payload.rects),
         text=payload.text,
         note=payload.note,
     )

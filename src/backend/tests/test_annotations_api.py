@@ -87,3 +87,23 @@ async def test_invalid_kind_rejected(api: httpx.AsyncClient, pdf_bytes: bytes):
     payload = {"page": 1, "kind": "sticker", "x0": 0, "y0": 0, "x1": 0, "y1": 0}
     resp = await api.post(f"/api/documents/{document['id']}/annotations", json=payload)
     assert resp.status_code == 422
+
+
+async def test_line_rects_round_trip(api: httpx.AsyncClient, pdf_bytes: bytes):
+    # A multi-line highlight must keep one box per line, not only their union.
+    document = await _upload(api, pdf_bytes)
+    rects = [[0.1, 0.2, 0.9, 0.22], [0.1, 0.22, 0.4, 0.24]]
+    payload = {"page": 1, "x0": 0.1, "y0": 0.2, "x1": 0.9, "y1": 0.24, "rects": rects}
+    url = f"/api/documents/{document['id']}/annotations"
+    assert (await api.post(url, json=payload)).json()["rects"] == rects
+    assert (await api.get(url)).json()[0]["rects"] == rects
+
+    bad = {**payload, "rects": [[0.1, 0.2, 0.3]]}
+    assert (await api.post(url, json=bad)).status_code == 422
+
+
+async def test_legacy_annotation_has_no_rects(api: httpx.AsyncClient, pdf_bytes: bytes):
+    document = await _upload(api, pdf_bytes)
+    payload = {"page": 1, "x0": 0, "y0": 0, "x1": 0.5, "y1": 0.5}
+    created = (await api.post(f"/api/documents/{document['id']}/annotations", json=payload)).json()
+    assert created["rects"] == []

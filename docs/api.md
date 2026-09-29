@@ -557,12 +557,13 @@ curl -N -X POST http://localhost:8080/api/documents/1/assistant/ask \
   "page": 1,
   "kind": "highlight",
   "x0": 0.1, "y0": 0.2, "x1": 0.5, "y1": 0.3,
+  "rects": [[0.1, 0.2, 0.5, 0.25], [0.1, 0.25, 0.3, 0.3]],
   "text": "被选中的原文（可空）",
   "note": "（仅 kind=note 时有意义）"
 }
 ```
 
-创建一条批注。`x0..y1` 是页面归一化坐标（0..1），缩放无关。`kind` 为 `highlight` 或 `note`。
+创建一条批注。坐标均为页面归一化（0..1），缩放无关。`rects` 为每行一个 `[x0, y0, x1, y1]`（可空，旧数据为 `[]`，此时按 `x0..y1` 整块绘制）；`x0..y1` 是其外接框。`kind` 为 `highlight` 或 `note`。
 
 ### `DELETE /api/documents/{id}/annotations/{aid}`
 

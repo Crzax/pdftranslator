@@ -154,6 +154,8 @@ export interface Annotation {
   y0: number
   x1: number
   y1: number
+  /** Per-line [x0, y0, x1, y1] boxes; empty for highlights saved before them. */
+  rects: [number, number, number, number][]
   text: string
   note: string
   created_at: string
@@ -168,6 +170,7 @@ export interface AnnotationIn {
   y0: number
   x1: number
   y1: number
+  rects?: [number, number, number, number][]
   text?: string
   note?: string
 }

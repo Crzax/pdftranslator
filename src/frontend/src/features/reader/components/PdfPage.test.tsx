@@ -377,6 +377,35 @@ describe('PdfPage annotation clicks', () => {
     expect(onSelectBlock).toHaveBeenCalledWith(1)
   })
 
+  it('paints and hit-tests each line box of a multi-line highlight', async () => {
+    // The union of a two-line selection covers text the user never picked;
+    // only the line boxes should paint or react to clicks.
+    const multi = {
+      ...annotation,
+      rects: [
+        [0.5, 0.2, 0.9, 0.22],
+        [0.1, 0.22, 0.3, 0.24],
+      ] as [number, number, number, number][],
+    }
+    const onAnnotationClick = vi.fn()
+    const { container } = render(
+      <PdfPage
+        pdf={fakePdf()}
+        scale={1}
+        {...props}
+        annotations={[multi]}
+        onAnnotationClick={onAnnotationClick}
+      />,
+    )
+    await waitFor(() => expect(renderSpy).toHaveBeenCalled())
+    expect(container.querySelectorAll('[data-testid="annotation-9"]')).toHaveLength(2)
+    const layer = container.querySelector<HTMLElement>('.pdf-page__text-layer')!
+    clickAt(layer, 0.2, 0.21) // inside the union, outside both lines
+    expect(onAnnotationClick).not.toHaveBeenCalled()
+    clickAt(layer, 0.2, 0.23)
+    expect(onAnnotationClick).toHaveBeenCalled()
+  })
+
   it('clears the selection on a click in empty page space', async () => {
     const onSelectBlock = vi.fn()
     const onClearSelection = vi.fn()

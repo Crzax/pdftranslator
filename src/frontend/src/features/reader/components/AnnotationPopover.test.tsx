@@ -15,6 +15,7 @@ const annotation: Annotation = {
   y0: 0.2,
   x1: 0.4,
   y1: 0.25,
+  rects: [],
   text: 'the quick brown fox',
   note: '',
   created_at: '',

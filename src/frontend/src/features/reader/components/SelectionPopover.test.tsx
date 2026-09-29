@@ -11,6 +11,7 @@ const selection: TextSelection = {
   rect: { top: 100, bottom: 120, left: 200, right: 400 },
   page: 1,
   pageRect: { x0: 0.1, y0: 0.2, x1: 0.4, y1: 0.25 },
+  lineRects: [[0.1, 0.2, 0.4, 0.25]] as [number, number, number, number][],
 }
 
 function renderMenu(onClose = vi.fn(), onSaved = vi.fn()) {
@@ -99,6 +100,18 @@ describe('SelectionPopover undo', () => {
     const [deleteUrl, deleteInit] = fetchSpy.mock.calls[1] ?? []
     expect(String(deleteUrl)).toContain('/documents/1/annotations/42')
     expect(deleteInit?.method).toBe('DELETE')
+  })
+
+  it('saves one box per selected line alongside the union', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(created), { status: 201 }))
+    render(<SelectionPopover selection={selection} documentId={1} context="" onClose={vi.fn()} />)
+    screen.getByRole('button', { name: '高亮' }).click()
+    await screen.findByRole('button', { name: '取消高亮' })
+    const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body))
+    expect(body.rects).toEqual(selection.lineRects)
+    expect(body).toMatchObject({ x0: 0.1, y0: 0.2, x1: 0.4, y1: 0.25 })
   })
 })
 

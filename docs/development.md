@@ -167,6 +167,11 @@ docker compose down              # 加 -v 连数据卷一起删
    absolute }` 与 `a { top/left/width/height: 100% }`，否则链接盒子是静态布局——
    既错位也点不到，且完全不报错。`--scale-factor` 也要在注解层上设置。
 
+3.6. **划词高亮的几何**。① 归一化基准必须是 `.pdf-page__stack`（高亮层所在盒子），
+   不是外层 `pdf-page`（它横向撑满面板、还含页码标签），否则高亮偏移到别行。
+   ② 不能用 `range.getBoundingClientRect()`：端点落在 span 之间时它会把整个文本层 /
+   `endOfContent` 的盒子算进来，高亮盖满整页。用 `lib/selectionRects.ts` 只量文本节点并按行合并。
+
 4. **裸 `types` 块会替换 nginx 继承的 MIME 映射**，不是追加。只写
    `types { application/javascript mjs; }` 会让 CSS 与 HTML 退化成
    `octet-stream`。必须先 `include /etc/nginx/mime.types`。

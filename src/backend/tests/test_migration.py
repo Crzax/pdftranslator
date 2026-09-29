@@ -179,6 +179,34 @@ def migrated_db_with_unique(tmp_path, monkeypatch: pytest.MonkeyPatch):
     return db_module
 
 
+async def test_annotation_rects_column_is_backfilled(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Annotations saved before per-line rects existed keep working (rects = [])."""
+    data = tmp_path / "data"
+    data.mkdir()
+    conn = sqlite3.connect(data / "library.db")
+    conn.execute(
+        "CREATE TABLE document_annotations (id INTEGER PRIMARY KEY, user_id INTEGER, "
+        "document_id INTEGER, page INTEGER, kind VARCHAR(16), color VARCHAR(16), "
+        "x0 FLOAT, y0 FLOAT, x1 FLOAT, y1 FLOAT, text TEXT, note TEXT, "
+        "created_at DATETIME, updated_at DATETIME)"
+    )
+    conn.execute("INSERT INTO document_annotations (id, page) VALUES (1, 1)")
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("DATA_DIR", str(data))
+    from app import config
+
+    config.get_settings.cache_clear()
+    from app import db as db_module
+
+    importlib.reload(db_module)
+    await db_module.init_db()
+
+    async with db_module.SessionLocal() as session:
+        stmt = db_module.text("SELECT rects FROM document_annotations WHERE id = 1")
+        assert (await session.execute(stmt)).scalar_one() == "[]"
+
+
 async def test_stored_name_unique_is_dropped_for_shared_files(migrated_db_with_unique):
     """After the migration, a second user may reference the same hash-named PDF."""
     db_module = migrated_db_with_unique

@@ -338,10 +338,9 @@ class ChatMessage(Base):
 class DocumentAnnotation(Base):
     """A user highlight or note pinned to a page range in a document.
 
-    The selection's geometry is stored as the bounding rect of the page
-    (`x0`/`y0`/`x1`/`y1` in PDF user-space units, same scheme the parser uses).
-    The visible quote (`text`) is kept so we can re-render without re-parsing
-    the PDF even after the original page elements have been GC'd.
+    Geometry is page-normalized (0..1 from the top-left): `rects` holds one box
+    per selected line; `x0`/`y0`/`x1`/`y1` is their union (the only geometry of
+    rows created before `rects` existed). `text` is the selected quote.
     """
 
     __tablename__ = "document_annotations"
@@ -361,6 +360,8 @@ class DocumentAnnotation(Base):
     y0: Mapped[float] = mapped_column(Float, default=0.0)
     x1: Mapped[float] = mapped_column(Float, default=0.0)
     y1: Mapped[float] = mapped_column(Float, default=0.0)
+    # JSON list of [x0, y0, x1, y1] line boxes.
+    rects: Mapped[str] = mapped_column(Text, default="[]")
     text: Mapped[str] = mapped_column(Text, default="")
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

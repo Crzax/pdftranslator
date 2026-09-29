@@ -26,6 +26,7 @@ import type { Block } from '@/api/types'
 import { blockAtPoint, toOverlay } from '../lib/alignment'
 import type { PDFDocumentProxy } from '../lib/pdfjs'
 import { pdfjs } from '../lib/pdfjs'
+import type { Box } from '../lib/selectionRects'
 
 /** Slim shape the page overlay needs. Keeps the render loop off the API client. */
 export interface AnnotationRect {
@@ -36,9 +37,15 @@ export interface AnnotationRect {
   y0: number
   x1: number
   y1: number
+  /** Per-line boxes; absent/empty for old highlights, which fall back to x0..y1. */
+  rects?: Box[]
   text: string
   note: string
 }
+
+/** The boxes to paint for an annotation. */
+const boxesOf = (a: AnnotationRect): Box[] =>
+  a.rects?.length ? a.rects : [[a.x0, a.y0, a.x1, a.y1]]
 
 interface PdfPageProps {
   pdf: PDFDocumentProxy
@@ -56,18 +63,6 @@ interface PdfPageProps {
   onJumpToPage: (page: number) => void
   /** Called when the user clicks an existing highlight/note on the page. */
   onAnnotationClick?: (annotation: AnnotationRect, anchor: { x: number; y: number }) => void
-}
-
-export interface AnnotationRect {
-  id: number
-  kind: 'highlight' | 'note'
-  color: string
-  x0: number
-  y0: number
-  x1: number
-  y1: number
-  text: string
-  note: string
 }
 
 // Start rasterising a page while it is still ~2.5 viewports away so scrolling
@@ -291,7 +286,9 @@ export function PdfPage({
       // Later annotations paint on top, so test them first.
       const hit = [...annotations]
         .reverse()
-        .find((a) => x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1)
+        .find((a) =>
+          boxesOf(a).some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1),
+        )
       if (hit) {
         onAnnotationClick?.(hit, { x: event.clientX, y: event.clientY })
         return
@@ -339,20 +336,22 @@ export function PdfPage({
               />
             )
           })}
-          {annotations.map((a) => (
-            <div
-              key={a.id}
-              className={`annotation annotation--${a.kind} annotation--${a.color}`}
-              style={{
-                left: `${a.x0 * 100}%`,
-                top: `${a.y0 * 100}%`,
-                width: `${(a.x1 - a.x0) * 100}%`,
-                height: `${(a.y1 - a.y0) * 100}%`,
-              }}
-              data-testid={`annotation-${a.id}`}
-              title={a.note || a.text}
-            />
-          ))}
+          {annotations.flatMap((a) =>
+            boxesOf(a).map(([x0, y0, x1, y1], i) => (
+              <div
+                key={`${a.id}-${i}`}
+                className={`annotation annotation--${a.kind} annotation--${a.color}`}
+                style={{
+                  left: `${x0 * 100}%`,
+                  top: `${y0 * 100}%`,
+                  width: `${(x1 - x0) * 100}%`,
+                  height: `${(y1 - y0) * 100}%`,
+                }}
+                data-testid={`annotation-${a.id}`}
+                title={a.note || a.text}
+              />
+            )),
+          )}
         </div>
         <div
           ref={textLayerRef}

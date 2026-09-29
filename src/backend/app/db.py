@@ -218,6 +218,15 @@ async def _add_chat_reasoning_column(conn) -> None:
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN image TEXT DEFAULT ''"))
 
 
+async def _add_annotation_rects_column(conn) -> None:
+    """Backfill `document_annotations.rects` (per-line highlight boxes)."""
+    cols = await _columns(conn, "document_annotations")
+    if cols and "rects" not in cols:
+        await conn.execute(
+            text("ALTER TABLE document_annotations ADD COLUMN rects TEXT DEFAULT '[]'")
+        )
+
+
 async def init_db() -> None:
     """Create tables on first run. Enable WAL so reads never block the writer."""
     async with engine.begin() as conn:
@@ -227,6 +236,7 @@ async def init_db() -> None:
         await _drop_stored_name_unique(conn)
         await _add_users_columns(conn)
         await _add_chat_reasoning_column(conn)
+        await _add_annotation_rects_column(conn)
         await conn.run_sync(Base.metadata.create_all)
 
 

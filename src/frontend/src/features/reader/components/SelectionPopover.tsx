@@ -88,6 +88,7 @@ export function SelectionPopover({
         y0: selection.pageRect!.y0,
         x1: selection.pageRect!.x1,
         y1: selection.pageRect!.y1,
+        rects: selection.lineRects,
         text: selection.text,
         note,
       })
